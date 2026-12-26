@@ -51,3 +51,42 @@ export async function extractAudio(req, res) {
     rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
+
+import { parseDouyin } from './douyin.js';
+import { parseKuaishou } from './kuaishou.js';
+import { ytUrl } from './youtube.js';
+
+export async function extractAudioFromLink(input, res) {
+  const dir = await mkdtemp(join(tmpdir(), 'aul-'));
+  try {
+    let out = join(dir, 'out.m4a'), name = 'music.m4a', type = 'audio/mp4';
+    const yt = ytUrl(input || '');
+    if (yt) {
+      await new Promise((resolve, reject) => {
+        const p = spawn(existsSync('./yt-dlp') ? './yt-dlp' : 'yt-dlp', ['-f', 'bestaudio[ext=m4a]/bestaudio', '-o', out, '--no-playlist', yt]);
+        let err = ''; p.stderr.on('data', d => err += d);
+        p.on('error', reject); p.on('close', c => c === 0 ? resolve() : reject(new Error(err.slice(-200))));
+      });
+    } else {
+      const ks = /kuaishou|gifshow/.test(input || '');
+      const j = ks ? await parseKuaishou(input) : await parseDouyin(input);
+      const referer = ks ? 'https://www.kuaishou.com/' : 'https://www.douyin.com/';
+      const headers = `Referer: ${referer}\r\nUser-Agent: Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)\r\n`;
+      try {
+        await run(['-y', '-headers', headers, '-i', j.playUrl, '-vn', '-c:a', 'copy', out]);
+      } catch {
+        out = join(dir, 'out.mp3'); name = 'music.mp3'; type = 'audio/mpeg';
+        await run(['-y', '-headers', headers, '-i', j.playUrl, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', out]);
+      }
+    }
+    const buf = await readFile(out);
+    if (!buf.length) throw new Error('这个视频里没有声音轨道');
+    res.writeHead(200, { 'Content-Type': type, 'Content-Length': buf.length, 'Content-Disposition': `attachment; filename="${name}"` });
+    res.end(buf);
+  } catch (e) {
+    res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: '提取失败：' + (e.message || e) }));
+  } finally {
+    rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
