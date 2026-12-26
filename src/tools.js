@@ -13,7 +13,7 @@ b.onclick=async()=>{if(sel==='au'){if(u.value.trim()&&!f.files[0]){r.innerHTML='
 let kind=/kuaishou|gifshow/.test(v)?'ks':/youtube|youtu\\.be/.test(v)?'yt':'dy';
 try{const j=await(await fetch('/'+kind+'/parse?url='+encodeURIComponent(v))).json();
 if(j.error)throw new Error(j.error);
-if(kind==='yt'){r.innerHTML='<p>'+j.title+'</p><img src="'+j.thumbnail+'"><a class="dl" href="/yt/dl?url='+encodeURIComponent(v)+'">下载视频</a>';}
-else{r.innerHTML='<p>'+j.title+'</p><video controls playsinline referrerpolicy="no-referrer" src="/'+kind+'/dl?url='+encodeURIComponent(j.playUrl)+'"></video><a class="dl" href="/'+kind+'/dl?url='+encodeURIComponent(j.playUrl)+'">下载无水印视频</a>';}
+if(kind==='yt'){r.innerHTML='<p>'+j.title+'</p><img src="'+j.thumbnail+'"><a class="dl" href="/yt/dl?url='+encodeURIComponent(v)+'">下载视频</a><a class="dl" href="/audio/link?url='+encodeURIComponent(v)+'">下载音频</a>';}
+else{r.innerHTML='<p>'+j.title+'</p><video controls playsinline referrerpolicy="no-referrer" src="/'+kind+'/dl?url='+encodeURIComponent(j.playUrl)+'"></video><a class="dl" href="/'+kind+'/dl?url='+encodeURIComponent(j.playUrl)+'">下载视频</a><a class="dl" href="/audio/link?url='+encodeURIComponent(v)+'">下载音频</a>';}
 }catch(e){r.innerHTML='<p>'+e.message+'</p>'}};
 </script></main></body></html>`;
