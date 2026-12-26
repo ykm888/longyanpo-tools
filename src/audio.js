@@ -4,7 +4,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const FFMPEG = existsSync('./ffmpeg') ? './ffmpeg' : 'ffmpeg';
+let FFMPEG = existsSync('./ffmpeg') ? './ffmpeg' : 'ffmpeg';
+try { const m = await import('@ffmpeg-installer/ffmpeg'); if (m.default?.path) FFMPEG = m.default.path; } catch {}
 const MAX = 200 * 1024 * 1024;
 
 function run(args) {
