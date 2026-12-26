@@ -5,7 +5,7 @@ main{width:min(560px,92vw);padding:32px 0}h1{font-size:24px;text-align:center;ma
 button{width:100%;padding:13px;margin-top:12px;border:0;border-radius:10px;background:#fe2c55;color:#fff;font-size:16px}
 video,img{width:100%;border-radius:12px;margin-top:16px;background:#000}a.dl{display:block;text-align:center;padding:13px;margin-top:12px;border-radius:10px;background:#25f4ee;color:#000;text-decoration:none;font-weight:600}
 p{color:#999;font-size:13px}</style></head><body><main>
-<h1>龙岩婆视频去水印专用</h1><div class="tabs"><span data-k="dy" class="on">抖音视频去水印</span><span data-k="ks">快手视频去水印</span><span data-k="yt">油管视频下载</span><span data-k="au">导入视频提取声音</span></div><p style="text-align:center">粘贴分享链接自动识别平台。仅供个人保存自己有权使用的内容。</p>
+<h1>龙岩婆视频去水印专用</h1><div class="tabs"><span data-k="dy" class="on">抖音视频去水印</span><span data-k="ks">快手视频去水印</span><span data-k="yt">油管视频下载</span></div><p style="text-align:center">粘贴分享链接自动识别平台。仅供个人保存自己有权使用的内容。</p>
 <textarea id="u" placeholder="粘贴分享链接…"></textarea><input type="file" id="f" accept="video/*" style="display:none;width:100%;padding:14px;border:1px dashed #444;border-radius:10px;box-sizing:border-box;color:#eee"><button id="b">解析下载</button>
 <div id="r"></div><script>
 let sel='dy';document.querySelectorAll('.tabs span').forEach(e=>e.onclick=()=>{document.querySelectorAll('.tabs span').forEach(x=>x.classList.remove('on'));e.classList.add('on');sel=e.dataset.k;const au=sel==='au';u.style.display='block';u.placeholder=au?'粘贴抖音/快手/油管链接提取音乐，或在下面选视频文件…':'粘贴分享链接…';f.style.display=au?'block':'none';b.textContent=au?'提取声音':'解析下载';r.innerHTML=''});
