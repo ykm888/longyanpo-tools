@@ -1,0 +1,52 @@
+import { spawn } from 'node:child_process';
+import { createWriteStream, existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const FFMPEG = existsSync('./ffmpeg') ? './ffmpeg' : 'ffmpeg';
+const MAX = 200 * 1024 * 1024;
+
+function run(args) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(FFMPEG, args);
+    let err = '';
+    p.stderr.on('data', d => { err += d; });
+    p.on('error', reject);
+    p.on('close', code => code === 0 ? resolve() : reject(new Error(err.slice(-300))));
+  });
+}
+
+export async function extractAudio(req, res) {
+  const dir = await mkdtemp(join(tmpdir(), 'au-'));
+  const input = join(dir, 'in.video');
+  try {
+    let size = 0;
+    await new Promise((resolve, reject) => {
+      const ws = createWriteStream(input);
+      req.on('data', ch => { size += ch.length; if (size > MAX) { req.destroy(); reject(new Error('视频太大了，最大200MB')); } });
+      req.pipe(ws);
+      ws.on('finish', resolve);
+      ws.on('error', reject);
+      req.on('error', reject);
+    });
+    if (!size) throw new Error('没有收到视频文件');
+    // 先无损抽音轨(m4a)，失败再转 mp3
+    let out = join(dir, 'out.m4a'), name = 'audio.m4a', type = 'audio/mp4';
+    try {
+      await run(['-y', '-i', input, '-vn', '-c:a', 'copy', out]);
+    } catch {
+      out = join(dir, 'out.mp3'); name = 'audio.mp3'; type = 'audio/mpeg';
+      await run(['-y', '-i', input, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', out]);
+    }
+    const buf = await readFile(out);
+    if (!buf.length) throw new Error('这个视频里没有声音轨道');
+    res.writeHead(200, { 'Content-Type': type, 'Content-Length': buf.length, 'Content-Disposition': `attachment; filename="${name}"` });
+    res.end(buf);
+  } catch (e) {
+    res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: '提取失败：' + (e.message || e) }));
+  } finally {
+    rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
