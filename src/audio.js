@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -71,12 +71,15 @@ export async function extractAudioFromLink(input, res) {
       const ks = /kuaishou|gifshow/.test(input || '');
       const j = ks ? await parseKuaishou(input) : await parseDouyin(input);
       const referer = ks ? 'https://www.kuaishou.com/' : 'https://www.douyin.com/';
-      const headers = `Referer: ${referer}\r\nUser-Agent: Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)\r\n`;
+      const vid = join(dir, 'in.mp4');
+      const resp = await fetch(j.playUrl, { headers: { Referer: referer, 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)' } });
+      if (!resp.ok) throw new Error('视频下载失败 ' + resp.status);
+      await writeFile(vid, Buffer.from(await resp.arrayBuffer()));
       try {
-        await run(['-y', '-headers', headers, '-i', j.playUrl, '-vn', '-c:a', 'copy', out]);
+        await run(['-y', '-i', vid, '-vn', '-c:a', 'copy', out]);
       } catch {
         out = join(dir, 'out.mp3'); name = 'music.mp3'; type = 'audio/mpeg';
-        await run(['-y', '-headers', headers, '-i', j.playUrl, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', out]);
+        await run(['-y', '-i', vid, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', out]);
       }
     }
     const buf = await readFile(out);
