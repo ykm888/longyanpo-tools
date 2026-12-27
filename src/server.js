@@ -4,6 +4,7 @@ import { parseKuaishou, KS_HTML } from './kuaishou.js';
 import { parseYoutube, streamYoutube, YT_HTML } from './youtube.js';
 import { TOOLS_HTML } from './tools.js';
 import { extractAudio, extractAudioFromLink } from './audio.js';
+import { delogoImage } from './image.js';
 const PORT = process.env.PORT || 10000;
 const send=(res,c,b,t='text/html; charset=utf-8')=>{res.writeHead(c,{'Content-Type':t,'Cache-Control':'no-store'});res.end(b)};
 const json=(res,c,o)=>send(res,c,JSON.stringify(o),'application/json; charset=utf-8');
@@ -24,6 +25,7 @@ http.createServer(async(req,res)=>{
   try{
     if(url.pathname==='/'||url.pathname==='/tools')return send(res,200,TOOLS_HTML);
     if(url.pathname==='/audio/extract'&&req.method==='POST')return extractAudio(req,res);
+    if(url.pathname==='/image/delogo'&&req.method==='POST')return delogoImage(req,res,url.searchParams);
     if(url.pathname==='/audio/link')return extractAudioFromLink(url.searchParams.get('url')||'',res);
     if(url.pathname==='/healthz')return send(res,200,'ok','text/plain');
     if(url.pathname==='/dy')return send(res,200,DY_HTML);
