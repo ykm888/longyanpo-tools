@@ -155,11 +155,11 @@ export async function serveJobFile(id, res, req) {
     'Content-Length': end - start + 1,
     ...(status === 206 ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
   });
-  await new Promise(resolve => {
-    const rs = createReadStream(job.file, { start, end });
-    rs.on('error', resolve);
-    res.on('close', () => { rs.destroy(); resolve(); });
-    rs.pipe(res);
-    rs.on('end', resolve);
-  });
+  try {
+    for await (const ch of createReadStream(job.file, { start, end, highWaterMark: 1024 * 1024 })) {
+      if (res.destroyed) break;
+      if (!res.write(ch)) await new Promise(r => res.once('drain', r));
+    }
+  } catch (e) { console.error('serveJobFile stream error', e.message); }
+  try { res.end(); } catch {}
 }
