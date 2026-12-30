@@ -1,0 +1,113 @@
+// Universal public-link downloader (Bilibili/X/Instagram/Facebook/TikTok...)
+// via yt-dlp. Public videos only: DRM / login-required content is reported
+// in Chinese and never bypassed.
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, extname } from 'node:path';
+import { runYt, ytError, YT_ARGS } from './youtube.js';
+
+const HOSTS = [
+  'bilibili.com', 'b23.tv', 'x.com', 'twitter.com', 'instagram.com',
+  'facebook.com', 'fb.watch', 'tiktok.com', 'youtube.com', 'youtu.be',
+  'vimeo.com', 'twitch.tv', 'reddit.com', 'weibo.com', 'xiaohongshu.com',
+  'xhslink.com', 'dailymotion.com',
+];
+
+export function uniUrl(text) {
+  const m = String(text || '').match(/https?:\/\/[^\s"'<>]+/);
+  if (!m) return '';
+  let host = '';
+  try { host = new URL(m[0]).hostname.toLowerCase(); } catch { return ''; }
+  return HOSTS.some(h => host === h || host.endsWith('.' + h)) ? m[0] : '';
+}
+
+function uniError(err) {
+  const s = String(err || '');
+  if (/login required|log in|sign in|cookies|private|age.restricted|not available in your country|geo/i.test(s)
+      && !/Sign in to confirm.*not a bot/i.test(s)) {
+    return '这个链接需要登录或不是公开视频，无法下载（只支持公开视频）';
+  }
+  if (/HTTP Error 412/i.test(s)) return '平台反爬拦截（412），稍后再试或换个链接';
+  if (/Unsupported URL/i.test(s)) return '不支持这个链接，换公开视频链接试试';
+  return ytError(s);
+}
+
+export async function parseUniversal(input) {
+  const url = uniUrl(input);
+  if (!url) throw new Error('请粘贴B站/X/Instagram/Facebook/TikTok等公开视频链接');
+  const { code, out, err } = await runYt(['-J', ...YT_ARGS, url], 90000);
+  if (code !== 0) throw new Error(uniError(err));
+  try {
+    const j = JSON.parse(out);
+    const entry = Array.isArray(j.entries) && j.entries.length ? j.entries[0] : j;
+    return {
+      title: entry.title || j.title || '视频',
+      duration: entry.duration || j.duration || 0,
+      thumbnail: entry.thumbnail || j.thumbnail || '',
+      extractor: entry.extractor_key || j.extractor_key || '',
+      url,
+    };
+  } catch { throw new Error('解析失败'); }
+}
+
+export async function streamUniversal(input, res, req, audioOnly) {
+  const url = uniUrl(input);
+  if (!url) {
+    res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+    return res.end(JSON.stringify({ error: '请粘贴B站/X/Instagram/Facebook/TikTok等公开视频链接' }));
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'uni-'));
+  try {
+    const format = audioOnly
+      ? 'bestaudio[ext=m4a]/bestaudio/best'
+      : 'bv*[ext=mp4][height<=720]+ba[ext=m4a]/bv*[height<=720]+ba/b[ext=mp4]/b';
+    const args = ['-f', format, ...YT_ARGS, '--max-filesize', '500M',
+      ...(audioOnly ? [] : ['--merge-output-format', 'mp4']),
+      '-o', join(dir, 'out.%(ext)s'), url];
+    const { code, err } = await runYt(args, 600000);
+    if (code !== 0) throw new Error(uniError(err));
+    const files = (await readdir(dir)).filter(f => f.startsWith('out.'));
+    if (!files.length) throw new Error('下载失败，没有拿到文件');
+    const file = join(dir, files[0]);
+    const size = statSync(file).size;
+    if (!size) throw new Error('下载失败，文件为空');
+    const ext = extname(file).toLowerCase();
+    const type = audioOnly ? (ext === '.mp3' ? 'audio/mpeg' : 'audio/mp4')
+      : (ext === '.webm' ? 'video/webm' : 'video/mp4');
+    const name = (audioOnly ? 'audio' : 'video') + (ext || '.mp4');
+    let start = 0, end = size - 1, status = 200;
+    const range = req && req.headers && req.headers.range;
+    const rm2 = range && /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (rm2 && (rm2[1] || rm2[2])) {
+      if (rm2[1]) { start = +rm2[1]; if (rm2[2]) end = Math.min(+rm2[2], end); }
+      else { start = Math.max(0, size - (+rm2[2])); }
+      if (start > end || start >= size) {
+        res.writeHead(416, { 'Content-Range': `bytes */${size}` });
+        return res.end();
+      }
+      status = 206;
+    }
+    res.writeHead(status, {
+      'Content-Type': type,
+      'Content-Disposition': `attachment; filename="${name}"`,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': end - start + 1,
+      ...(status === 206 ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
+    });
+    await new Promise((resolve) => {
+      const rs = createReadStream(file, { start, end });
+      rs.on('error', resolve);
+      res.on('close', () => { rs.destroy(); resolve(); });
+      rs.pipe(res);
+      rs.on('end', resolve);
+    });
+  } catch (e) {
+    if (!res.headersSent) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: e.message || '下载失败' }));
+    } else { try { res.end(); } catch {} }
+  } finally {
+    rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}

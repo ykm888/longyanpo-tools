@@ -2,13 +2,34 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 
-const BIN = fs.existsSync(new URL('../yt-dlp', import.meta.url).pathname)
-  ? new URL('../yt-dlp', import.meta.url).pathname : 'yt-dlp';
+const LOCAL_BIN = new URL('../yt-dlp', import.meta.url).pathname;
+let BIN = fs.existsSync(LOCAL_BIN) ? LOCAL_BIN : 'yt-dlp';
+export { BIN };
+export const YT_DLP_URL = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux';
+let healPromise = null;
+// Self-heal: if yt-dlp disappears (fresh container, failed build download),
+// re-download it with node fetch and retry once.
+export function ensureYtDlp() {
+  if (!healPromise) {
+    healPromise = (async () => {
+      const res = await fetch(YT_DLP_URL, { redirect: 'follow' });
+      if (!res.ok) throw new Error('yt-dlp 下载失败 HTTP ' + res.status);
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length < 10 * 1024 * 1024) throw new Error('yt-dlp 下载不完整');
+      fs.writeFileSync(LOCAL_BIN + '.tmp', buf);
+      fs.chmodSync(LOCAL_BIN + '.tmp', 0o755);
+      fs.renameSync(LOCAL_BIN + '.tmp', LOCAL_BIN);
+      BIN = LOCAL_BIN;
+      console.log('yt-dlp self-healed, bytes ' + buf.length);
+    })().finally(() => { healPromise = null; });
+  }
+  return healPromise;
+}
 // Do NOT force player_client=android,ios,tv: those clients now hit
 // "Sign in to confirm you're not a bot" / "Only images are available"
 // on many ordinary videos. The default client works when yt-dlp can
 // use node as its JavaScript runtime for signature solving.
-const YT_ARGS = ['--no-playlist', '--js-runtimes', 'node'];
+export const YT_ARGS = ['--no-playlist', '--js-runtimes', 'node'];
 const FORMAT = 'best[ext=mp4]/best';
 
 export function ytUrl(text) {
@@ -38,7 +59,15 @@ export function ytError(err) {
   return '解析失败' + (last ? '：' + last.slice(0, 200) : '，换个链接试试');
 }
 
-function runYt(args, timeout = 60000) {
+export async function runYt(args, timeout = 60000) {
+  try { return await runYtOnce(args, timeout); }
+  catch (e) {
+    if (e.message !== 'yt-dlp 未安装') throw e;
+    await ensureYtDlp();
+    return runYtOnce(args, timeout);
+  }
+}
+function runYtOnce(args, timeout = 60000) {
   return new Promise((resolve, reject) => {
     const p = spawn(BIN, args, { timeout });
     let out = '', err = '';

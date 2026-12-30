@@ -1,5 +1,6 @@
-FROM node:20-bookworm-slim
+FROM node:22-bookworm-slim
 
+# Node 22+ is required as yt-dlp's JavaScript runtime for YouTube.
 # yt-dlp + ffmpeg are installed at build time so YouTube download does not
 # depend on curl/wget being present in the runtime image.
 RUN apt-get update \

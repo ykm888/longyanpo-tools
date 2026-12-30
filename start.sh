@@ -39,4 +39,12 @@ const url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_li
 })();
 ' || echo "ERROR: yt-dlp unavailable, YouTube download will fail until next restart"
 fi
+# ffmpeg check (system ffmpeg from Dockerfile, else @ffmpeg-installer)
+if command -v ffmpeg >/dev/null 2>&1; then
+  echo "ffmpeg found: $(ffmpeg -version 2>/dev/null | head -1)"
+elif [ -x ./node_modules/@ffmpeg-installer/linux-x64/ffmpeg ]; then
+  echo "ffmpeg found via @ffmpeg-installer: $(./node_modules/@ffmpeg-installer/linux-x64/ffmpeg -version 2>/dev/null | head -1)"
+else
+  echo "WARN: ffmpeg not found, audio/image features may fail"
+fi
 exec node src/server.js

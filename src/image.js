@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 let FFMPEG = existsSync('./ffmpeg') ? './ffmpeg' : 'ffmpeg';
-try { const m = await import('@ffmpeg-installer/ffmpeg'); if (m.default?.path) FFMPEG = m.default.path; } catch {}
+try { const m = await import('@ffmpeg-installer/ffmpeg'); if (m.default?.path && existsSync(m.default.path)) FFMPEG = m.default.path; } catch {}
 
 function run(args) {
   return new Promise((resolve, reject) => {

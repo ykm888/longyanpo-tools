@@ -5,6 +5,7 @@ import { parseYoutube, streamYoutube, YT_HTML } from './youtube.js';
 import { TOOLS_HTML } from './tools.js';
 import { extractAudio, extractAudioFromLink } from './audio.js';
 import { delogoImage } from './image.js';
+import { parseUniversal, streamUniversal } from './universal.js';
 const PORT = process.env.PORT || 10000;
 const send=(res,c,b,t='text/html; charset=utf-8')=>{res.writeHead(c,{'Content-Type':t,'Cache-Control':'no-store'});res.end(b)};
 const json=(res,c,o)=>send(res,c,JSON.stringify(o),'application/json; charset=utf-8');
@@ -35,6 +36,8 @@ http.createServer(async(req,res)=>{
     if(url.pathname==='/ks/parse')return json(res,200,await parseKuaishou(url.searchParams.get('url')||''));
     if(url.pathname==='/yt/parse')return json(res,200,await parseYoutube(url.searchParams.get('url')||''));
     if(url.pathname==='/yt/dl')return streamYoutube(url.searchParams.get('url')||'',res,req);
+    if(url.pathname==='/uni/parse')return json(res,200,await parseUniversal(url.searchParams.get('url')||''));
+    if(url.pathname==='/uni/dl')return streamUniversal(url.searchParams.get('url')||'',res,req,url.searchParams.get('audio')==='1');
     if(url.pathname==='/dy/dl')return proxy(req,res,url.searchParams.get('url')||'','https://www.douyin.com/','douyin.mp4');
     if(url.pathname==='/ks/dl')return proxy(req,res,url.searchParams.get('url')||'','https://www.kuaishou.com/','kuaishou.mp4');
     return send(res,404,'not found','text/plain');
