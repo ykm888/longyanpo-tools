@@ -34,7 +34,7 @@ http.createServer(async(req,res)=>{
     if(url.pathname==='/dy/parse')return json(res,200,await parseDouyin(url.searchParams.get('url')||''));
     if(url.pathname==='/ks/parse')return json(res,200,await parseKuaishou(url.searchParams.get('url')||''));
     if(url.pathname==='/yt/parse')return json(res,200,await parseYoutube(url.searchParams.get('url')||''));
-    if(url.pathname==='/yt/dl')return streamYoutube(url.searchParams.get('url')||'',res);
+    if(url.pathname==='/yt/dl')return streamYoutube(url.searchParams.get('url')||'',res,req);
     if(url.pathname==='/dy/dl')return proxy(req,res,url.searchParams.get('url')||'','https://www.douyin.com/','douyin.mp4');
     if(url.pathname==='/ks/dl')return proxy(req,res,url.searchParams.get('url')||'','https://www.kuaishou.com/','kuaishou.mp4');
     return send(res,404,'not found','text/plain');

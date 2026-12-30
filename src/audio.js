@@ -63,7 +63,7 @@ export async function extractAudioFromLink(input, res) {
     const yt = ytUrl(input || '');
     if (yt) {
       await new Promise((resolve, reject) => {
-        const p = spawn(existsSync('./yt-dlp') ? './yt-dlp' : 'yt-dlp', ['-f', 'bestaudio[ext=m4a]/bestaudio', '-o', out, '--no-playlist', yt]);
+        const p = spawn(existsSync('./yt-dlp') ? './yt-dlp' : 'yt-dlp', ['-f', 'bestaudio[ext=m4a]/bestaudio', '-o', out, '--no-playlist', '--js-runtimes', 'node', yt]);
         let err = ''; p.stderr.on('data', d => err += d);
         p.on('error', reject); p.on('close', c => c === 0 ? resolve() : reject(new Error(err.slice(-200))));
       });
