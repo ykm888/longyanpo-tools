@@ -83,11 +83,13 @@ function runYtOnce(args, timeout = 60000) {
 }
 
 
-function tierLabel(height) {
-  if (height >= 2160) return '4K ' + height + 'p';
-  if (height >= 1440) return '2K ' + height + 'p';
-  if (height >= 720) return '高清 ' + height + 'p';
-  return '标清 ' + height + 'p';
+function tierLabel(height, width) {
+  // Vertical video: tier by the short side (1080x1920 is 1080p, not 2K).
+  const p = width ? Math.min(height, width) : height;
+  if (p >= 2160) return '4K ' + p + 'p';
+  if (p >= 1440) return '2K ' + p + 'p';
+  if (p >= 720) return '高清 ' + p + 'p';
+  return '标清 ' + p + 'p';
 }
 function fmtSize(f) { return f.filesize || f.filesize_approx || 0; }
 export function bestAudioFormat(formats) {
@@ -116,7 +118,7 @@ export function buildQualities(formats) {
       format_id: String(f.format_id),
       height: f.height,
       width: f.width || null,
-      label: tierLabel(f.height),
+      label: tierLabel(f.height, f.width),
       combined,
       audio_format_id: combined ? null : (audio ? String(audio.format_id) : null),
       size: fmtSize(f) + (combined || !audio ? 0 : fmtSize(audio)) || null,
