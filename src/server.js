@@ -1,11 +1,12 @@
 import http from 'node:http';
 import { parseDouyin, DY_HTML } from './douyin.js';
 import { parseKuaishou, KS_HTML } from './kuaishou.js';
-import { parseYoutube, streamYoutube, YT_HTML } from './youtube.js';
+import { parseYoutube, streamYoutube, YT_HTML, ytUrl, getYtInfo, validFormatId } from './youtube.js';
 import { TOOLS_HTML } from './tools.js';
 import { extractAudio, extractAudioFromLink } from './audio.js';
 import { delogoImage } from './image.js';
-import { parseUniversal, streamUniversal } from './universal.js';
+import { parseUniversal, streamUniversal, uniUrl, getUniInfo } from './universal.js';
+import { startJob, jobStatus, serveJobFile } from './jobs.js';
 const PORT = process.env.PORT || 10000;
 const send=(res,c,b,t='text/html; charset=utf-8')=>{res.writeHead(c,{'Content-Type':t,'Cache-Control':'no-store'});res.end(b)};
 const json=(res,c,o)=>send(res,c,JSON.stringify(o),'application/json; charset=utf-8');
@@ -20,6 +21,31 @@ async function proxy(req,res,target,referer,name){
     ...(up.headers.get('content-length')?{'Content-Length':up.headers.get('content-length')}:{}),
     ...(up.headers.get('content-range')?{'Content-Range':up.headers.get('content-range')}:{})});
   for await(const ch of up.body)res.write(ch);res.end();
+}
+
+// Async prepare with progress: separate-stream / audio downloads are
+// prepared server-side while the phone polls percent, then auto-download.
+async function prepare(params){
+  const kind=params.get('kind')||'yt';
+  const audio=params.get('audio')==='1';
+  const formatId=params.get('format')||'';
+  if(formatId&&!validFormatId(formatId))throw new Error('清晰度参数不对');
+  let url,info;
+  if(kind==='uni'){url=uniUrl(params.get('url')||'');if(!url)throw new Error('链接不对');info=await getUniInfo(url);}
+  else{url=ytUrl(params.get('url')||'');if(!url)throw new Error('请粘贴 YouTube 链接');info=await getYtInfo(url);}
+  if(audio){
+    const a=info.audio;
+    const selector=a?String(a.format_id):'bestaudio[ext=m4a]/bestaudio';
+    const total=a?(a.filesize||a.filesize_approx||0):0;
+    const job=startJob({url,selector,name:'audio.'+((a&&a.ext)||'m4a'),total,audioOnly:true});
+    return {job:job.id};
+  }
+  const q=info.qualities.find(x=>x.format_id===String(formatId));
+  if(!q)throw new Error('这个清晰度不存在，重新解析试试');
+  if(q.combined)return {direct:'/'+kind+'/dl?format='+encodeURIComponent(q.format_id)+'&url='+encodeURIComponent(url)};
+  const selector=q.audio_format_id?q.format_id+'+'+q.audio_format_id:q.format_id;
+  const job=startJob({url,selector,name:'video-'+q.height+'p.mp4',total:q.size||0});
+  return {job:job.id};
 }
 http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://x');
@@ -38,6 +64,9 @@ http.createServer(async(req,res)=>{
     if(url.pathname==='/yt/dl')return streamYoutube(url.searchParams.get('url')||'',res,req,url.searchParams.get('format')||'');
     if(url.pathname==='/uni/parse')return json(res,200,await parseUniversal(url.searchParams.get('url')||''));
     if(url.pathname==='/uni/dl')return streamUniversal(url.searchParams.get('url')||'',res,req,url.searchParams.get('audio')==='1',url.searchParams.get('format')||'');
+    if(url.pathname==='/prepare')return json(res,200,await prepare(url.searchParams));
+    if(url.pathname==='/job'){const st=jobStatus(url.searchParams.get('id')||'');return st?json(res,200,st):json(res,404,{error:'任务不存在或已过期，重新点下载'});}
+    if(url.pathname==='/file')return serveJobFile(url.searchParams.get('id')||'',res,req);
     if(url.pathname==='/dy/dl')return proxy(req,res,url.searchParams.get('url')||'','https://www.douyin.com/','douyin.mp4');
     if(url.pathname==='/ks/dl')return proxy(req,res,url.searchParams.get('url')||'','https://www.kuaishou.com/','kuaishou.mp4');
     return send(res,404,'not found','text/plain');

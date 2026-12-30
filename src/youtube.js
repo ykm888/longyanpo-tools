@@ -179,84 +179,96 @@ export async function serveMergedDownload(url, selector, res, req, name = 'video
   }
 }
 
+// Cache parse results: clicking download must NOT re-parse (that took
+// 10-30s of silent waiting on the phone, and often hit the bot check).
+const infoCache = new Map();
+export async function getYtInfo(url, force = false) {
+  const hit = infoCache.get(url);
+  if (!force && hit && Date.now() - hit.at < 20 * 60 * 1000) return hit;
+  let lastErr;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { code, out, err } = await runYt(['-J', ...YT_ARGS, url], 90000);
+    if (code === 0) {
+      try {
+        const j = JSON.parse(out);
+        const info = { at: Date.now(), j, qualities: buildQualities(j.formats), audio: bestAudioFormat(j.formats) };
+        infoCache.set(url, info);
+        return info;
+      } catch { throw new Error('解析失败'); }
+    }
+    lastErr = new Error(ytError(err));
+    // Bot check is intermittent on this IP; a short retry often succeeds.
+    if (!/机器人/.test(lastErr.message)) break;
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  throw lastErr;
+}
+export function ytFormatUrl(info, formatId) {
+  const f = (info.j.formats || []).find(x => String(x.format_id) === String(formatId));
+  return f && /^https?:\/\//.test(f.url || '') ? f.url : '';
+}
+
 export async function parseYoutube(input) {
   const url = ytUrl(input);
   if (!url) throw new Error('请粘贴 YouTube 链接');
-  const { code, out, err } = await runYt(['-J', ...YT_ARGS, url]);
-  if (code !== 0) throw new Error(ytError(err));
-  try {
-    const j = JSON.parse(out);
-    return { title: j.title, duration: j.duration, thumbnail: j.thumbnail, url, qualities: buildQualities(j.formats) };
-  } catch { throw new Error('解析失败'); }
+  const info = await getYtInfo(url);
+  const j = info.j;
+  return { title: j.title, duration: j.duration, thumbnail: j.thumbnail, url, id: j.id || '', qualities: info.qualities };
 }
 
 export async function streamYoutube(input, res, req, formatId) {
   const url = ytUrl(input);
   if (!url) { res.writeHead(400); return res.end('bad url'); }
-  if (formatId) {
-    if (!validFormatId(formatId)) {
+  const fail = msg => {
+    if (!res.headersSent) {
       res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ error: '清晰度参数不对' }));
+      res.end(JSON.stringify({ error: msg }));
     }
-    // Re-parse and only accept a format_id that really exists for this
-    // video, so the selector can never be injected from the query string.
-    try {
-      const { code, out, err } = await runYt(['-J', ...YT_ARGS, url], 90000);
-      if (code !== 0) throw new Error(ytError(err));
-      const j = JSON.parse(out);
-      const q = buildQualities(j.formats).find(x => x.format_id === String(formatId));
-      if (!q) {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-        return res.end(JSON.stringify({ error: '这个清晰度不存在，重新解析试试' }));
-      }
-      if (!q.combined) {
-        const selector = q.audio_format_id ? `${q.format_id}+${q.audio_format_id}` : q.format_id;
-        return serveMergedDownload(url, selector, res, req, 'youtube-' + q.height + 'p.mp4');
-      }
-      // combined format: fall through to direct-URL proxy below
-      formatId = q.format_id;
-    } catch (e) {
-      if (!res.headersSent) {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-        return res.end(JSON.stringify({ error: e.message || '下载失败' }));
-      }
-      return;
+  };
+  if (formatId && !validFormatId(formatId)) return fail('清晰度参数不对');
+  let info;
+  try { info = await getYtInfo(url); }
+  catch (e) { return fail(e.message || '下载失败'); }
+  const q = formatId
+    ? info.qualities.find(x => x.format_id === String(formatId))
+    : info.qualities.find(x => x.combined) || info.qualities[info.qualities.length - 1];
+  if (!q) return fail('这个清晰度不存在，重新解析试试');
+  if (!q.combined) {
+    // Separate streams need server-side merge; frontend uses /prepare
+    // with progress. Direct hit here still works but waits silently.
+    const selector = q.audio_format_id ? `${q.format_id}+${q.audio_format_id}` : q.format_id;
+    return serveMergedDownload(url, selector, res, req, 'youtube-' + q.height + 'p.mp4');
+  }
+  // Combined format: proxy the cached direct URL immediately (no re-parse).
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const direct = ytFormatUrl(info, q.format_id);
+    if (direct) {
+      try {
+        const headers = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' };
+        if (req && req.headers && req.headers.range) headers.Range = req.headers.range;
+        const up = await fetch(direct, { headers });
+        if ((up.ok || up.status === 206) && up.body) {
+          res.writeHead(up.status, {
+            'Content-Type': up.headers.get('content-type') || 'video/mp4',
+            'Content-Disposition': `attachment; filename="youtube-${q.height}p.mp4"`,
+            'Accept-Ranges': 'bytes',
+            ...(up.headers.get('content-length') ? { 'Content-Length': up.headers.get('content-length') } : {}),
+            ...(up.headers.get('content-range') ? { 'Content-Range': up.headers.get('content-range') } : {}),
+          });
+          for await (const ch of up.body) {
+            if (res.destroyed) break;
+            if (!res.write(ch)) await new Promise(r => res.once('drain', r));
+          }
+          return res.end();
+        }
+        try { await up.body?.cancel(); } catch {}
+      } catch {}
+    }
+    if (attempt === 0) {
+      try { info = await getYtInfo(url, true); } catch (e) { return fail(e.message || '下载失败'); }
     }
   }
-  try {
-    const { code, out, err } = await runYt(['-g', '-f', formatId || FORMAT, ...YT_ARGS, url]);
-    const direct = out.trim().split('\n')[0];
-    if (code !== 0 || !/^https?:\/\//.test(direct)) throw new Error(ytError(err));
-    const headers = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' };
-    if (req && req.headers && req.headers.range) headers.Range = req.headers.range;
-    const up = await fetch(direct, { headers });
-    if ((up.ok || up.status === 206) && up.body) {
-      res.writeHead(up.status, {
-        'Content-Type': up.headers.get('content-type') || 'video/mp4',
-        'Content-Disposition': 'attachment; filename="youtube.mp4"',
-        'Accept-Ranges': 'bytes',
-        ...(up.headers.get('content-length') ? { 'Content-Length': up.headers.get('content-length') } : {}),
-        ...(up.headers.get('content-range') ? { 'Content-Range': up.headers.get('content-range') } : {}),
-      });
-      for await (const ch of up.body) {
-        if (res.destroyed) break;
-        if (!res.write(ch)) await new Promise(r => res.once('drain', r));
-      }
-      return res.end();
-    }
-    try { await up.body?.cancel(); } catch {}
-  } catch (e) {
-    if (res.headersSent) { try { res.end(); } catch {} return; }
-    if (e.message === 'yt-dlp 未安装' || /DRM|机器人|没有可下载|视频不可用/.test(e.message)) {
-      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ error: e.message }));
-    }
-  }
-  const p = spawn(BIN, ['-f', formatId || FORMAT, ...YT_ARGS, '-o', '-', url]);
-  res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Disposition': 'attachment; filename="youtube.mp4"' });
-  p.stdout.pipe(res);
-  p.on('error', () => { try { res.end(); } catch {} });
-  res.on('close', () => { try { p.kill(); } catch {} });
+  return fail('下载失败，点重试或换个清晰度');
 }
 
 export const YT_HTML = '';

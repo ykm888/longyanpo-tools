@@ -5,7 +5,7 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, extname } from 'node:path';
-import { runYt, ytError, YT_ARGS, buildQualities, validFormatId, serveMergedDownload } from './youtube.js';
+import { runYt, ytError, YT_ARGS, buildQualities, bestAudioFormat, validFormatId, serveMergedDownload } from './youtube.js';
 
 const HOSTS = [
   'bilibili.com', 'b23.tv', 'x.com', 'twitter.com', 'instagram.com',
@@ -33,23 +33,41 @@ function uniError(err) {
   return ytError(s);
 }
 
+const uniCache = new Map();
+export async function getUniInfo(url, force = false) {
+  const hit = uniCache.get(url);
+  if (!force && hit && Date.now() - hit.at < 20 * 60 * 1000) return hit;
+  const { code, out, err } = await runYt(['-J', ...YT_ARGS, url], 90000);
+  if (code !== 0) throw new Error(uniError(err));
+  let j;
+  try { j = JSON.parse(out); } catch { throw new Error('解析失败'); }
+  const entry = Array.isArray(j.entries) && j.entries.length ? j.entries[0] : j;
+  const formats = entry.formats || j.formats || [];
+  const info = {
+    at: Date.now(), j, entry, formats,
+    qualities: buildQualities(formats), audio: bestAudioFormat(formats),
+  };
+  uniCache.set(url, info);
+  return info;
+}
+export function uniFormatUrl(info, formatId) {
+  const f = (info.formats || []).find(x => String(x.format_id) === String(formatId));
+  return f && /^https?:\/\//.test(f.url || '') ? f.url : '';
+}
+
 export async function parseUniversal(input) {
   const url = uniUrl(input);
   if (!url) throw new Error('请粘贴B站/X/Instagram/Facebook/TikTok等公开视频链接');
-  const { code, out, err } = await runYt(['-J', ...YT_ARGS, url], 90000);
-  if (code !== 0) throw new Error(uniError(err));
-  try {
-    const j = JSON.parse(out);
-    const entry = Array.isArray(j.entries) && j.entries.length ? j.entries[0] : j;
-    return {
-      title: entry.title || j.title || '视频',
-      duration: entry.duration || j.duration || 0,
-      thumbnail: entry.thumbnail || j.thumbnail || '',
-      extractor: entry.extractor_key || j.extractor_key || '',
-      qualities: buildQualities(entry.formats || j.formats),
-      url,
-    };
-  } catch { throw new Error('解析失败'); }
+  const info = await getUniInfo(url);
+  const { j, entry } = info;
+  return {
+    title: entry.title || j.title || '视频',
+    duration: entry.duration || j.duration || 0,
+    thumbnail: entry.thumbnail || j.thumbnail || '',
+    extractor: entry.extractor_key || j.extractor_key || '',
+    qualities: info.qualities,
+    url,
+  };
 }
 
 export async function streamUniversal(input, res, req, audioOnly, formatId) {
@@ -64,11 +82,34 @@ export async function streamUniversal(input, res, req, audioOnly, formatId) {
       return res.end(JSON.stringify({ error: '清晰度参数不对' }));
     }
     try {
-      const info = await parseUniversal(url);
+      const info = await getUniInfo(url);
       const q = (info.qualities || []).find(x => x.format_id === String(formatId));
       if (!q) {
         res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
         return res.end(JSON.stringify({ error: '这个清晰度不存在，重新解析试试' }));
+      }
+      if (q.combined) {
+        const direct = uniFormatUrl(info, q.format_id);
+        if (direct) {
+          const headers = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' };
+          if (req && req.headers && req.headers.range) headers.Range = req.headers.range;
+          const up = await fetch(direct, { headers });
+          if ((up.ok || up.status === 206) && up.body) {
+            res.writeHead(up.status, {
+              'Content-Type': up.headers.get('content-type') || 'video/mp4',
+              ...(new URL(req.url,'http://x').searchParams.get('inline')?{}:{'Content-Disposition': `attachment; filename="video-${q.height}p.mp4"`}),
+              'Accept-Ranges': 'bytes',
+              ...(up.headers.get('content-length') ? { 'Content-Length': up.headers.get('content-length') } : {}),
+              ...(up.headers.get('content-range') ? { 'Content-Range': up.headers.get('content-range') } : {}),
+            });
+            for await (const ch of up.body) {
+              if (res.destroyed) break;
+              if (!res.write(ch)) await new Promise(r => res.once('drain', r));
+            }
+            return res.end();
+          }
+          try { await up.body?.cancel(); } catch {}
+        }
       }
       const selector = q.combined ? q.format_id
         : (q.audio_format_id ? `${q.format_id}+${q.audio_format_id}` : q.format_id);
