@@ -1,6 +1,10 @@
 // YouTube parser/downloader via yt-dlp binary (./yt-dlp or PATH).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createReadStream } from 'node:fs';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, extname } from 'node:path';
 
 const LOCAL_BIN = new URL('../yt-dlp', import.meta.url).pathname;
 let BIN = fs.existsSync(LOCAL_BIN) ? LOCAL_BIN : 'yt-dlp';
@@ -78,6 +82,101 @@ function runYtOnce(args, timeout = 60000) {
   });
 }
 
+
+function tierLabel(height) {
+  if (height >= 2160) return '4K ' + height + 'p';
+  if (height >= 1440) return '2K ' + height + 'p';
+  if (height >= 720) return '高清 ' + height + 'p';
+  return '标清 ' + height + 'p';
+}
+function fmtSize(f) { return f.filesize || f.filesize_approx || 0; }
+export function bestAudioFormat(formats) {
+  const audios = (formats || []).filter(f => f.acodec && f.acodec !== 'none' && (!f.vcodec || f.vcodec === 'none') && f.protocol === 'https');
+  // Prefer m4a at a sane bitrate (format 140-like); the absolute largest
+  // audio track can add hundreds of MB to long videos for no benefit.
+  audios.sort((a, b) => ((b.ext === 'm4a') - (a.ext === 'm4a'))
+    || (Math.abs((a.abr || 128) - 128) - Math.abs((b.abr || 128) - 128)));
+  return audios[0] || null;
+}
+// One tier per height, only heights that actually exist (no fake 4K).
+export function buildQualities(formats) {
+  const audio = bestAudioFormat(formats);
+  const byHeight = new Map();
+  for (const f of formats || []) {
+    if (!f.height || !f.vcodec || f.vcodec === 'none' || f.protocol !== 'https') continue;
+    const combined = !!(f.acodec && f.acodec !== 'none');
+    const score = (combined ? 100 : 0) + (f.ext === 'mp4' ? 10 : 0)
+      + (String(f.vcodec).startsWith('avc') ? 5 : 0) + (f.fps || 0) / 100;
+    const cur = byHeight.get(f.height);
+    if (!cur || score > cur.score) byHeight.set(f.height, { f, combined, score });
+  }
+  return [...byHeight.values()]
+    .sort((a, b) => a.f.height - b.f.height)
+    .map(({ f, combined }) => ({
+      format_id: String(f.format_id),
+      height: f.height,
+      width: f.width || null,
+      label: tierLabel(f.height),
+      combined,
+      audio_format_id: combined ? null : (audio ? String(audio.format_id) : null),
+      size: fmtSize(f) + (combined || !audio ? 0 : fmtSize(audio)) || null,
+    }));
+}
+export function validFormatId(v) { return /^[A-Za-z0-9_-]{1,24}$/.test(String(v || '')); }
+
+// Download (merging separate video+audio with ffmpeg when needed) to a
+// temp file, then stream it out with Range support. Never loads the
+// whole file into memory; temp dir is always removed.
+export async function serveMergedDownload(url, selector, res, req, name = 'video.mp4') {
+  const dir = await mkdtemp(join(tmpdir(), 'dl-'));
+  try {
+    const { code, err } = await runYt(
+      ['-f', selector, ...YT_ARGS, '--max-filesize', '1500M',
+       '--merge-output-format', 'mp4', '-o', join(dir, 'out.%(ext)s'), url],
+      900000);
+    if (code !== 0) throw new Error(ytError(err));
+    const files = (await readdir(dir)).filter(f => f.startsWith('out.'));
+    if (!files.length) throw new Error('下载失败，没有拿到文件');
+    const file = join(dir, files[0]);
+    const size = fs.statSync(file).size;
+    if (!size) throw new Error('下载失败，文件为空');
+    const ext = extname(file).toLowerCase();
+    let start = 0, end = size - 1, status = 200;
+    const range = req && req.headers && req.headers.range;
+    const m = range && /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (m && (m[1] || m[2])) {
+      if (m[1]) { start = +m[1]; if (m[2]) end = Math.min(+m[2], end); }
+      else start = Math.max(0, size - (+m[2]));
+      if (start > end || start >= size) {
+        res.writeHead(416, { 'Content-Range': `bytes */${size}` });
+        return res.end();
+      }
+      status = 206;
+    }
+    res.writeHead(status, {
+      'Content-Type': ext === '.webm' ? 'video/webm' : 'video/mp4',
+      'Content-Disposition': `attachment; filename="${name}"`,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': end - start + 1,
+      ...(status === 206 ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
+    });
+    await new Promise((resolve) => {
+      const rs = createReadStream(file, { start, end });
+      rs.on('error', resolve);
+      res.on('close', () => { rs.destroy(); resolve(); });
+      rs.pipe(res);
+      rs.on('end', resolve);
+    });
+  } catch (e) {
+    if (!res.headersSent) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: e.message || '下载失败' }));
+    } else { try { res.end(); } catch {} }
+  } finally {
+    rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 export async function parseYoutube(input) {
   const url = ytUrl(input);
   if (!url) throw new Error('请粘贴 YouTube 链接');
@@ -85,15 +184,45 @@ export async function parseYoutube(input) {
   if (code !== 0) throw new Error(ytError(err));
   try {
     const j = JSON.parse(out);
-    return { title: j.title, duration: j.duration, thumbnail: j.thumbnail, url };
+    return { title: j.title, duration: j.duration, thumbnail: j.thumbnail, url, qualities: buildQualities(j.formats) };
   } catch { throw new Error('解析失败'); }
 }
 
-export async function streamYoutube(input, res, req) {
+export async function streamYoutube(input, res, req, formatId) {
   const url = ytUrl(input);
   if (!url) { res.writeHead(400); return res.end('bad url'); }
+  if (formatId) {
+    if (!validFormatId(formatId)) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ error: '清晰度参数不对' }));
+    }
+    // Re-parse and only accept a format_id that really exists for this
+    // video, so the selector can never be injected from the query string.
+    try {
+      const { code, out, err } = await runYt(['-J', ...YT_ARGS, url], 90000);
+      if (code !== 0) throw new Error(ytError(err));
+      const j = JSON.parse(out);
+      const q = buildQualities(j.formats).find(x => x.format_id === String(formatId));
+      if (!q) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify({ error: '这个清晰度不存在，重新解析试试' }));
+      }
+      if (!q.combined) {
+        const selector = q.audio_format_id ? `${q.format_id}+${q.audio_format_id}` : q.format_id;
+        return serveMergedDownload(url, selector, res, req, 'youtube-' + q.height + 'p.mp4');
+      }
+      // combined format: fall through to direct-URL proxy below
+      formatId = q.format_id;
+    } catch (e) {
+      if (!res.headersSent) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify({ error: e.message || '下载失败' }));
+      }
+      return;
+    }
+  }
   try {
-    const { code, out, err } = await runYt(['-g', '-f', FORMAT, ...YT_ARGS, url]);
+    const { code, out, err } = await runYt(['-g', '-f', formatId || FORMAT, ...YT_ARGS, url]);
     const direct = out.trim().split('\n')[0];
     if (code !== 0 || !/^https?:\/\//.test(direct)) throw new Error(ytError(err));
     const headers = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' };
@@ -121,7 +250,7 @@ export async function streamYoutube(input, res, req) {
       return res.end(JSON.stringify({ error: e.message }));
     }
   }
-  const p = spawn(BIN, ['-f', FORMAT, ...YT_ARGS, '-o', '-', url]);
+  const p = spawn(BIN, ['-f', formatId || FORMAT, ...YT_ARGS, '-o', '-', url]);
   res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Disposition': 'attachment; filename="youtube.mp4"' });
   p.stdout.pipe(res);
   p.on('error', () => { try { res.end(); } catch {} });

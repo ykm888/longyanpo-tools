@@ -5,7 +5,7 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, extname } from 'node:path';
-import { runYt, ytError, YT_ARGS } from './youtube.js';
+import { runYt, ytError, YT_ARGS, buildQualities, validFormatId, serveMergedDownload } from './youtube.js';
 
 const HOSTS = [
   'bilibili.com', 'b23.tv', 'x.com', 'twitter.com', 'instagram.com',
@@ -46,16 +46,40 @@ export async function parseUniversal(input) {
       duration: entry.duration || j.duration || 0,
       thumbnail: entry.thumbnail || j.thumbnail || '',
       extractor: entry.extractor_key || j.extractor_key || '',
+      qualities: buildQualities(entry.formats || j.formats),
       url,
     };
   } catch { throw new Error('解析失败'); }
 }
 
-export async function streamUniversal(input, res, req, audioOnly) {
+export async function streamUniversal(input, res, req, audioOnly, formatId) {
   const url = uniUrl(input);
   if (!url) {
     res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
     return res.end(JSON.stringify({ error: '请粘贴B站/X/Instagram/Facebook/TikTok等公开视频链接' }));
+  }
+  if (formatId && !audioOnly) {
+    if (!validFormatId(formatId)) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ error: '清晰度参数不对' }));
+    }
+    try {
+      const info = await parseUniversal(url);
+      const q = (info.qualities || []).find(x => x.format_id === String(formatId));
+      if (!q) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify({ error: '这个清晰度不存在，重新解析试试' }));
+      }
+      const selector = q.combined ? q.format_id
+        : (q.audio_format_id ? `${q.format_id}+${q.audio_format_id}` : q.format_id);
+      return serveMergedDownload(url, selector, res, req, 'video-' + q.height + 'p.mp4');
+    } catch (e) {
+      if (!res.headersSent) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify({ error: e.message || '下载失败' }));
+      }
+      return;
+    }
   }
   const dir = await mkdtemp(join(tmpdir(), 'uni-'));
   try {
