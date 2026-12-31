@@ -12,7 +12,6 @@ p{color:#999;font-size:13px}button.dl{display:block;width:100%;text-align:center
 <button type="button" id="vfbtn" style="background:#25f4ee;color:#000;font-weight:700;padding:16px">📁 点这里选择视频</button>
 <input type="file" id="vf" accept="video/*,.mp4,.mov,.m4v,.mkv,.webm,.avi,.3gp,.ts" style="position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0">
 <p id="vinfo" style="color:#ffd60a;font-size:15px"></p>
-<button type="button" id="b2" style="padding:16px;font-weight:700">开始处理</button>
 <div id="wmwrap"><video id="wmprev" controls playsinline preload="metadata"></video><span id="wmspan"></span></div>
 <label>画面尺寸<select id="orient"><option value="original" selected>原尺寸</option><option value="vertical">横转竖 9:16 模糊背景（1080x1920）</option></select></label>
 <label>压缩档位<select id="crf"><option value="18">高清（文件大）</option><option value="23" selected>均衡（推荐）</option><option value="28">小文件</option><option value="32">最小（画质差）</option></select></label>
@@ -25,6 +24,7 @@ p{color:#999;font-size:13px}button.dl{display:block;width:100%;text-align:center
 <label>动态速度 <span id="wmspeedval">3</span><input type="range" id="wmspeed" min="1" max="10" value="3"></label>
 <label>字幕文字（全程显示，不填就不加）<textarea id="subtext" maxlength="500" placeholder="输入字幕文字…"></textarea></label>
 <label>或上传字幕文件 .srt（优先于上面文字）</label><input type="file" id="srtf" accept=".srt,text/plain">
+<button type="button" id="b2" style="padding:16px;font-weight:700">开始处理</button>
 </div><button id="b">解析下载</button>
 <div id="r"></div><div id="prog"><p id="progtxt"></p><div id="progbar"><div id="progfill"></div></div></div><script>
 let sel='dy';document.querySelectorAll('.tabs span').forEach(e=>e.onclick=()=>{var tc=document.getElementById('ttcard');if(tc)tc.style.display='none';document.querySelectorAll('.tabs span').forEach(x=>x.classList.remove('on'));e.classList.add('on');sel=e.dataset.k;const au=sel==='au'||sel==='img';imgbox.style.display=sel==='img'?'block':'none';vidbox.style.display=sel==='vid'?'block':'none';prog.style.display='none';f.accept=sel==='img'?'image/*':'video/*';u.style.display=(sel==='img'||sel==='vid')?'none':'block';u.placeholder=sel==='img'?'':sel==='uni'?'粘贴B站/X/Instagram/Facebook/TikTok等公开视频链接…':au?'粘贴抖音/快手/油管链接提取音乐，或在下面选视频文件…':'粘贴分享链接…';f.style.display=au?'block':'none';b.style.display=sel==='vid'?'none':'block';b.textContent=sel==='img'?'去水印':au?'提取声音':'解析下载';r.innerHTML=''});
@@ -116,7 +116,7 @@ function wmAnimate(){
 ['wmmode','wmspeed','wmtext','wmpos'].forEach(id=>{document.getElementById(id).addEventListener('input',wmAnimate);document.getElementById(id).addEventListener('change',wmAnimate)});
 vfbtn.onclick=()=>{vf.click()};
 b2.onclick=()=>{doVideo()};
-function vfPicked(){const file=vf.files&&vf.files[0];if(!file){vinfo.textContent='还没选视频，点上面蓝色按钮选择';return}const mb=(file.size/1048576).toFixed(1);vinfo.textContent='✅ 已选：'+file.name+'（'+mb+'MB）点「开始处理」上传';vfbtn.textContent='📁 换一个视频（已选 '+mb+'MB）';try{wmprev.src=URL.createObjectURL(file);wmprev.onloadedmetadata=wmPreview;setTimeout(wmPreview,300)}catch(e){}}
+function vfPicked(){const file=vf.files&&vf.files[0];if(!file){vinfo.textContent='还没选视频，点上面蓝色按钮选择';return}const mb=(file.size/1048576).toFixed(1);vinfo.textContent='✅ 已选：'+file.name+'（'+mb+'MB）调好设置，滑到最下面点「开始处理」';vfbtn.textContent='📁 换一个视频（已选 '+mb+'MB）';try{wmprev.src=URL.createObjectURL(file);wmprev.onloadedmetadata=wmPreview;setTimeout(wmPreview,300)}catch(e){}}
 vf.addEventListener('change',vfPicked);vf.addEventListener('input',vfPicked);
 if(/MicroMessenger/i.test(navigator.userAgent))vinfo.textContent='⚠️ 微信里可能选不了视频，点右上角用浏览器打开再试';
 orient.onchange=()=>{const v=orient.value==='vertical';wmprev.style.aspectRatio=v?'9/16':'';wmprev.style.objectFit=v?'contain':'';wmprev.style.maxHeight=v?'70vh':'';wmprev.style.margin=v?'0 auto':'';wmprev.style.width=v?'auto':'100%';setTimeout(wmPreview,50)};
