@@ -247,9 +247,9 @@ export async function serveVideoFile(id, res, req, inline) {
   try { res.end(); } catch {}
 }
 
-// ---- 分片上传（手机浏览器整包FormData容易失败，改512KB一片+重试）----
+// ---- 分片上传（4MB一片+前端6并发+重试，拉满速度）----
 const uploads = new Map();
-const CHUNK = 512 * 1024;
+const CHUNK = 4 * 1024 * 1024;
 function cleanOpt(o) {
   return {
     crf: [18,23,28,32].includes(+o.crf) ? +o.crf : 23,

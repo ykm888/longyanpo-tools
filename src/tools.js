@@ -135,8 +135,11 @@ async function doVideo(){
       init=await resp.json().catch(()=>({}));
       if(!resp.ok)throw new Error(init.error||('准备上传失败 HTTP '+resp.status));
     }catch(e){throw new Error('连不上服务器：'+e.message+'（检查网络，或换浏览器打开）')}
-    const CS=init.chunkSize||524288,total=init.chunks||Math.ceil(file.size/CS);
-    for(let i=0;i<total;i++){
+    const CS=init.chunkSize||4194304,total=init.chunks||Math.ceil(file.size/CS);
+    const upT0=Date.now();let doneBytes=0;const partLoaded=new Array(total).fill(0);
+    const fmtSpd=()=>{const sec=Math.max(0.1,(Date.now()-upT0)/1000);const sent=doneBytes+partLoaded.reduce((a,b)=>a+b,0);const mbps=sent/1048576/sec;return (mbps>=1?mbps.toFixed(1)+'MB/s':Math.round(mbps*1024)+'KB/s')};
+    const updProg=()=>{const sent=Math.min(file.size,doneBytes+partLoaded.reduce((a,b)=>a+b,0));const pct=Math.round(sent/file.size*100);const sec=Math.max(0.1,(Date.now()-upT0)/1000);const bps=sent/sec;const eta=bps>0?Math.ceil((file.size-sent)/bps):0;const etaTxt=eta>=60?'还剩约'+Math.floor(eta/60)+'分'+(eta%60)+'秒':'还剩约'+eta+'秒';showProg('正在上传 '+pct+'%（'+(sent/1048576).toFixed(1)+'/'+(file.size/1048576).toFixed(1)+'MB，'+fmtSpd()+'，'+etaTxt+'）',Math.round(pct/2))};
+    async function sendChunk(i){
       const blob=file.slice(i*CS,Math.min(file.size,(i+1)*CS));
       let lastErr='';
       for(let attempt=1;attempt<=3;attempt++){
@@ -145,19 +148,23 @@ async function doVideo(){
             const x=new XMLHttpRequest();
             x.open('POST','/video/upload/chunk?id='+encodeURIComponent(init.upload)+'&i='+i);
             x.setRequestHeader('Content-Type','application/octet-stream');
-            x.timeout=60000;
+            x.timeout=120000;
+            x.upload.onprogress=e=>{if(e.lengthComputable){partLoaded[i]=e.loaded;updProg()}};
             x.onload=()=>{let o={};try{o=JSON.parse(x.responseText)}catch(e){} if(x.status===200)ok();else no(new Error(o.error||('HTTP '+x.status)))};
             x.onerror=()=>no(new Error('网络断开'));
-            x.ontimeout=()=>no(new Error('超时60秒'));
+            x.ontimeout=()=>no(new Error('超时120秒'));
             x.send(blob);
           });
           lastErr='';break;
-        }catch(e){lastErr=e.message;if(attempt<3){showProg('第'+(i+1)+'/'+total+'片失败（'+lastErr+'），重试'+attempt+'/3…',Math.round(i/total*50));await new Promise(r2=>setTimeout(r2,1500*attempt))}}
+        }catch(e){lastErr=e.message;partLoaded[i]=0;if(attempt<3){showProg('第'+(i+1)+'/'+total+'片失败（'+lastErr+'），重试'+attempt+'/3…',Math.round(doneBytes/file.size*50));await new Promise(r2=>setTimeout(r2,1000*attempt))}}
       }
       if(lastErr)throw new Error('第'+(i+1)+'/'+total+'片上传失败：'+lastErr+'。换个网络（WiFi/流量切换）再点开始处理');
-      showProg('正在上传 '+Math.round((i+1)/total*100)+'%（'+(i+1)+'/'+total+'片）',Math.round((i+1)/total*50));
+      partLoaded[i]=0;doneBytes+=blob.size;updProg();
     }
-    showProg('上传好了，正在处理…',50);
+    let nextI=0;
+    async function worker(){while(nextI<total){const i=nextI++;await sendChunk(i)}}
+    await Promise.all([worker(),worker(),worker(),worker(),worker(),worker()]);
+    showProg('上传好了（用时'+((Date.now()-upT0)/1000).toFixed(1)+'秒，平均'+fmtSpd()+'），正在处理…',50);
     const fr=await fetch('/video/upload/finish?id='+encodeURIComponent(init.upload),{method:'POST'});
     const j=await fr.json().catch(()=>({}));
     if(!fr.ok)throw new Error(j.error||('开始处理失败 HTTP '+fr.status));
