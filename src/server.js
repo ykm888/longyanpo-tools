@@ -7,6 +7,7 @@ import { extractAudio, extractAudioFromLink } from './audio.js';
 import { delogoImage } from './image.js';
 import { parseUniversal, streamUniversal, uniUrl, getUniInfo } from './universal.js';
 import { startJob, jobStatus, serveJobFile } from './jobs.js';
+import { startDelogoJob, delogoJobStatus, serveDelogoFile } from './delogo.js';
 import { processVideo, videoJobStatus, serveVideoFile, uploadInit, uploadChunk, uploadFinish } from './video.js';
 const PORT = process.env.PORT || 10000;
 const send=(res,c,b,t='text/html; charset=utf-8')=>{res.writeHead(c,{'Content-Type':t,'Cache-Control':'no-store'});res.end(b)};
@@ -28,6 +29,16 @@ async function proxy(req,res,target,referer,name){
 // prepared server-side while the phone polls percent, then auto-download.
 async function prepare(params){
   const kind=params.get('kind')||'yt';
+  // 快影/剪映模板：重新解析分享链接拿原片，服务端自动去角标后下载。
+  if(kind==='jy'||kind==='ky'){
+    const input=params.get('url')||'';
+    const info=kind==='jy'?await parseDouyin(input):await parseKuaishou(input);
+    if(!info.corner)throw new Error('这个链接不是模板视频，直接点下载视频');
+    const job=startDelogoJob({playUrl:info.playUrl,corner:info.corner,
+      referer:kind==='jy'?'https://www.douyin.com/':'https://www.kuaishou.com/',
+      name:(kind==='jy'?'jianying':'kwaiying')+'-no-corner.mp4'});
+    return {job:job.id};
+  }
   const audio=params.get('audio')==='1';
   const formatId=params.get('format')||'';
   if(formatId&&!validFormatId(formatId))throw new Error('清晰度参数不对');
@@ -72,8 +83,8 @@ http.createServer(async(req,res)=>{
     if(url.pathname==='/uni/parse')return json(res,200,await parseUniversal(url.searchParams.get('url')||''));
     if(url.pathname==='/uni/dl')return streamUniversal(url.searchParams.get('url')||'',res,req,url.searchParams.get('audio')==='1',url.searchParams.get('format')||'');
     if(url.pathname==='/prepare')return json(res,200,await prepare(url.searchParams));
-    if(url.pathname==='/job'){const st=jobStatus(url.searchParams.get('id')||'');return st?json(res,200,st):json(res,404,{error:'任务不存在或已过期，重新点下载'});}
-    if(url.pathname==='/file')return serveJobFile(url.searchParams.get('id')||'',res,req);
+    if(url.pathname==='/job'){const id=url.searchParams.get('id')||'';const st=jobStatus(id)||delogoJobStatus(id);return st?json(res,200,st):json(res,404,{error:'任务不存在或已过期，重新点下载'});}
+    if(url.pathname==='/file'){const id=url.searchParams.get('id')||'';if(await serveDelogoFile(id,res,req))return;return serveJobFile(id,res,req);}
     if(url.pathname==='/dy/dl')return proxy(req,res,url.searchParams.get('url')||'','https://www.douyin.com/','douyin.mp4');
     if(url.pathname==='/ks/dl')return proxy(req,res,url.searchParams.get('url')||'','https://www.kuaishou.com/','kuaishou.mp4');
     return send(res,404,'not found','text/plain');

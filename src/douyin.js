@@ -35,7 +35,7 @@ async function parseJianying(shareUrl){
   const t=j&&j.data&&j.data.templates&&j.data.templates[0];
   const playUrl=t&&(t.video_url||(t.aweme_video&&t.aweme_video.video_url)||'');
   if(!playUrl)throw new Error('剪映模板解析失败，链接可能已失效');
-  return {title:(t.title||t.short_title||'剪映模板视频').trim(),videoId:templateId,playUrl,cover:t.cover_url||''};
+  return {title:(t.title||t.short_title||'剪映模板视频').trim(),videoId:templateId,playUrl,cover:t.cover_url||'',corner:'jianying'};
 }
 
 export async function parseDouyin(input){

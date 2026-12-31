@@ -16,7 +16,7 @@ async function parseKwaiying(shareUrl){
     const j=await resp.json().catch(()=>null);
     const m=j&&j.mainTemplates;
     if(m&&(m.previewUrl||m.videoUrl)){
-      return {title:m.name||'快影模板视频',playUrl:m.previewUrl||m.videoUrl,cover:m.coverThumbnailUrl||''};
+      return {title:m.name||'快影模板视频',playUrl:m.previewUrl||m.videoUrl,cover:m.coverThumbnailUrl||'',corner:'kwaiying'};
     }
   }catch(e){/* 落到下面的备用接口 */}
   const api2='https://api.kmovie.gifshow.com/rest/n/kmovie/app/resource/getTemplateById?templateId='+encodeURIComponent(id);
@@ -24,7 +24,7 @@ async function parseKwaiying(shareUrl){
   const j2=await resp2.json().catch(()=>null);
   const r=j2&&j2.resource;
   if(r&&r.videoUrl){
-    return {title:r.name||'快影模板视频',playUrl:r.videoUrl,cover:(r.templateBean&&r.templateBean.coverUrl)||''};
+    return {title:r.name||'快影模板视频',playUrl:r.videoUrl,cover:(r.templateBean&&r.templateBean.coverUrl)||'',corner:'kwaiying'};
   }
   throw new Error('快影模板解析失败，链接可能已失效');
 }
