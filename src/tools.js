@@ -7,9 +7,10 @@ video,img,iframe{width:100%;border-radius:12px;margin-top:16px;background:#000}i
 p{color:#999;font-size:13px}button.dl{display:block;width:100%;text-align:center;padding:13px;margin-top:12px;border-radius:10px;background:#25f4ee;color:#000;font-weight:600;font-size:16px}#prog{display:none;margin-top:14px}#progbar{height:12px;background:#333;border-radius:6px;overflow:hidden}#progfill{height:100%;width:0;background:#25f4ee;transition:width .4s}#progtxt{color:#eee;font-size:14px;text-align:center}.vid label{display:block;color:#ccc;font-size:14px;margin-top:12px}.vid input[type=text],.vid select,.vid textarea{width:100%;padding:11px;border-radius:10px;border:1px solid #333;background:#1c1c1c;color:#eee;box-sizing:border-box;margin-top:6px}.vid textarea{height:60px}.vid input[type=range]{width:100%;margin-top:6px}.vid input[type=color]{width:64px;height:36px;border:0;background:none;vertical-align:middle}.vid input[type=file]{width:100%;padding:12px;border:1px dashed #444;border-radius:10px;box-sizing:border-box;color:#eee;margin-top:6px}#wmwrap{position:relative;margin-top:14px}#wmprev{width:100%;border-radius:12px;background:#000;display:block}#wmspan{position:absolute;color:#fff;background:rgba(0,0,0,.35);padding:2px 8px;border-radius:4px;pointer-events:none;white-space:nowrap}</style></head><body><main>
 <h1>白土</h1><div class="tabs"><span data-k="dy" class="on">抖音视频去水印</span><span data-k="ks">快手视频去水印</span><span data-k="yt">油管视频下载</span><span data-k="img">图片去水印</span><span data-k="uni">万能链接下载</span><span data-k="vid">视频处理</span></div><p style="text-align:center">粘贴分享链接自动识别平台。仅供个人保存自己有权使用的内容。</p>
 <textarea id="u" placeholder="粘贴分享链接…"></textarea><input type="file" id="f" accept="video/*" style="display:none;width:100%;padding:14px;border:1px dashed #444;border-radius:10px;box-sizing:border-box;color:#eee"><div id="imgbox" style="display:none"><p>选择图片后，用手指框住水印位置，再点去水印</p><div id="wrap" style="position:relative;touch-action:none"><img id="prev" style="width:100%;border-radius:12px;display:block"><div id="sel" style="position:absolute;border:2px solid #fe2c55;background:rgba(254,44,85,.25);display:none"></div></div></div><div id="vidbox" class="vid" style="display:none">
-<p>上传自己的视频：转MP4压缩、加自己水印、烧字幕。最大200MB、15分钟。</p>
+<p>上传自己的视频：转MP4压缩、横屏转竖屏、加自己水印、烧字幕。最大200MB、15分钟。</p>
 <label>选择视频<input type="file" id="vf" accept="video/*"></label>
 <div id="wmwrap"><video id="wmprev" controls playsinline preload="metadata"></video><span id="wmspan"></span></div>
+<label>画面尺寸<select id="orient"><option value="original" selected>原尺寸</option><option value="vertical">横转竖 9:16 模糊背景（1080x1920）</option></select></label>
 <label>压缩档位<select id="crf"><option value="18">高清（文件大）</option><option value="23" selected>均衡（推荐）</option><option value="28">小文件</option><option value="32">最小（画质差）</option></select></label>
 <label>水印文字（不填就不加）<input type="text" id="wmtext" maxlength="60" placeholder="例如：欢乐分享时光"></label>
 <label>水印位置<select id="wmpos"><option value="br" selected>右下角</option><option value="bl">左下角</option><option value="tr">右上角</option><option value="tl">左上角</option><option value="center">居中</option></select></label>
@@ -110,13 +111,14 @@ function wmAnimate(){
 }
 ['wmmode','wmspeed','wmtext','wmpos'].forEach(id=>{document.getElementById(id).addEventListener('input',wmAnimate);document.getElementById(id).addEventListener('change',wmAnimate)});
 vf.onchange=()=>{if(vf.files[0]){wmprev.src=URL.createObjectURL(vf.files[0]);wmprev.onloadedmetadata=wmPreview;setTimeout(wmPreview,300)}};
+orient.onchange=()=>{const v=orient.value==='vertical';wmprev.style.aspectRatio=v?'9/16':'';wmprev.style.objectFit=v?'contain':'';wmprev.style.maxHeight=v?'70vh':'';wmprev.style.margin=v?'0 auto':'';wmprev.style.width=v?'auto':'100%';setTimeout(wmPreview,50)};
 async function doVideo(){
   if(!vf.files[0]){r.innerHTML='<p>先选择一个视频文件</p>';return}
   if(vf.files[0].size>200*1048576){r.innerHTML='<p>视频太大了，最大200MB</p>';return}
   b.disabled=true;r.innerHTML='';
   try{
     const fd=new FormData();
-    fd.append('video',vf.files[0]);fd.append('crf',crf.value);
+    fd.append('video',vf.files[0]);fd.append('crf',crf.value);fd.append('orient',orient.value);
     fd.append('wm',wmtext.value.trim());fd.append('pos',wmpos.value);
     fd.append('wmsize',wmsize.value);fd.append('wmcolor',wmcolor.value);
     fd.append('wmalpha',String(wmalpha.value/100));fd.append('wmmode',wmmode.value);fd.append('wmspeed',wmspeed.value);fd.append('subtext',subtext.value.trim());

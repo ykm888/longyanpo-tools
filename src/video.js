@@ -1,4 +1,4 @@
-// 视频处理（正当用途）：上传自己的视频，转MP4压缩、加自己水印文字、烧字幕。
+// 视频处理（正当用途）：上传自己的视频，转MP4压缩、横转竖9:16模糊背景、加自己水印文字、烧字幕。
 // 不做随机缩放/变速/噪点等躲查重处理。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -101,6 +101,7 @@ export async function processVideo(req, res) {
   const alpha = Math.max(0.1, Math.min(1, parseFloat(field('wmalpha')) || 0.85));
   const wmMode = ['static', 'move', 'fade', 'scroll'].includes(field('wmmode')) ? field('wmmode') : 'static';
   const wmSpeed = Math.max(1, Math.min(10, +field('wmspeed') || 3));
+  const orient = field('orient') === 'vertical' ? 'vertical' : 'original';
   const subText = field('subtext').slice(0, 500);
   const srt = parts.srt && parts.srt.data.length ? parts.srt.data : null;
   if (srt && srt.length > MAX_SRT) return json(res, 413, { error: '字幕文件太大了，最大2MB' });
@@ -108,7 +109,7 @@ export async function processVideo(req, res) {
   const id = randomUUID();
   const job = { id, status: 'running', percent: 0, message: '正在处理…', created: Date.now(), file: null, dir: null, error: null, size: 0 };
   jobs.set(id, job);
-  runJob(job, { video: video.data, crf, wm, pos, wmSize, color, alpha, wmMode, wmSpeed, subText, srt }).catch(e => {
+  runJob(job, { video: video.data, crf, orient, wm, pos, wmSize, color, alpha, wmMode, wmSpeed, subText, srt }).catch(e => {
     job.status = 'error'; job.error = e.message || '处理失败'; job.message = job.error;
   });
   return json(res, 200, { job: id });
@@ -123,7 +124,7 @@ async function runJob(job, opt) {
   if (!duration) throw new Error('这个文件读不出视频，换个MP4/MOV试试');
   if (duration > MAX_SECONDS) throw new Error('视频太长了，最多15分钟');
 
-  const filters = ['scale=trunc(iw/2)*2:trunc(ih/2)*2'];
+  const filters = [];
   // 字幕：上传的srt优先，其次输入文字生成全程字幕
   let srtPath = null;
   if (opt.srt) { srtPath = join(dir, 'sub.srt'); await writeFile(srtPath, opt.srt); }
@@ -164,8 +165,22 @@ async function runJob(job, opt) {
   }
   filters.push('format=yuv420p');
 
-  const args = ['-y', '-i', input, '-map', '0:v:0', '-map', '0:a?',
-    '-vf', filters.join(','),
+  // 画面尺寸：原尺寸，或横转竖 9:16（1080x1920，中间原画面，上下同画面放大模糊填满）
+  let filterArgs;
+  if (opt.orient === 'vertical') {
+    const graph =
+      '[0:v]split=2[bg][fg];' +
+      '[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,gblur=sigma=14,scale=1080:1920,eq=brightness=-0.06:saturation=0.85,setsar=1[bgb];' +
+      '[fg]scale=1080:1920:force_original_aspect_ratio=decrease,setsar=1[fgs];' +
+      '[bgb][fgs]overlay=(W-w)/2:(H-h)/2' +
+      (filters.length ? ',' + filters.join(',') : '') + '[vout]';
+    filterArgs = ['-filter_complex', graph, '-map', '[vout]', '-map', '0:a?'];
+  } else {
+    filterArgs = ['-map', '0:v:0', '-map', '0:a?',
+      '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2' + (filters.length ? ',' + filters.join(',') : '')];
+  }
+
+  const args = ['-y', '-i', input, ...filterArgs,
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(opt.crf),
     '-c:a', 'aac', '-b:a', '128k',
     '-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', out];
