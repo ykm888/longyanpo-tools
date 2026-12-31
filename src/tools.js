@@ -9,7 +9,10 @@ p{color:#999;font-size:13px}button.dl{display:block;width:100%;text-align:center
 <h1>白土</h1><div class="tabs"><span data-k="dy" class="on">抖音视频去水印</span><span data-k="ks">快手视频去水印</span><span data-k="yt">油管视频下载</span><span data-k="img">图片去水印</span><span data-k="uni">万能链接下载</span><span data-k="vid">视频处理</span></div><p style="text-align:center">粘贴分享链接自动识别平台。仅供个人保存自己有权使用的内容。</p>
 <textarea id="u" placeholder="粘贴分享链接…"></textarea><input type="file" id="f" accept="video/*" style="display:none;width:100%;padding:14px;border:1px dashed #444;border-radius:10px;box-sizing:border-box;color:#eee"><div id="imgbox" style="display:none"><p>选择图片后，用手指框住水印位置，再点去水印</p><div id="wrap" style="position:relative;touch-action:none"><img id="prev" style="width:100%;border-radius:12px;display:block"><div id="sel" style="position:absolute;border:2px solid #fe2c55;background:rgba(254,44,85,.25);display:none"></div></div></div><div id="vidbox" class="vid" style="display:none">
 <p>上传自己的视频：转MP4压缩、横屏转竖屏、加自己水印、烧字幕。最大200MB、15分钟。</p>
-<label>选择视频<input type="file" id="vf" accept="video/*"></label>
+<button type="button" id="vfbtn" style="background:#25f4ee;color:#000;font-weight:700;padding:16px">📁 点这里选择视频</button>
+<input type="file" id="vf" accept="video/*,.mp4,.mov,.m4v,.mkv,.webm,.avi,.3gp,.ts" style="position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0">
+<p id="vinfo" style="color:#ffd60a;font-size:15px"></p>
+<button type="button" id="b2" style="padding:16px;font-weight:700">开始处理</button>
 <div id="wmwrap"><video id="wmprev" controls playsinline preload="metadata"></video><span id="wmspan"></span></div>
 <label>画面尺寸<select id="orient"><option value="original" selected>原尺寸</option><option value="vertical">横转竖 9:16 模糊背景（1080x1920）</option></select></label>
 <label>压缩档位<select id="crf"><option value="18">高清（文件大）</option><option value="23" selected>均衡（推荐）</option><option value="28">小文件</option><option value="32">最小（画质差）</option></select></label>
@@ -21,10 +24,10 @@ p{color:#999;font-size:13px}button.dl{display:block;width:100%;text-align:center
 <label>动态效果<select id="wmmode"><option value="static" selected>静止</option><option value="move">移动飘动</option><option value="fade">淡入淡出</option><option value="scroll">滚动（右→左）</option></select></label>
 <label>动态速度 <span id="wmspeedval">3</span><input type="range" id="wmspeed" min="1" max="10" value="3"></label>
 <label>字幕文字（全程显示，不填就不加）<textarea id="subtext" maxlength="500" placeholder="输入字幕文字…"></textarea></label>
-<label>或上传字幕文件 .srt（优先于上面文字）<input type="file" id="srtf" accept=".srt,text/plain"></label>
+<label>或上传字幕文件 .srt（优先于上面文字）</label><input type="file" id="srtf" accept=".srt,text/plain">
 </div><button id="b">解析下载</button>
 <div id="r"></div><div id="prog"><p id="progtxt"></p><div id="progbar"><div id="progfill"></div></div></div><script>
-let sel='dy';document.querySelectorAll('.tabs span').forEach(e=>e.onclick=()=>{document.querySelectorAll('.tabs span').forEach(x=>x.classList.remove('on'));e.classList.add('on');sel=e.dataset.k;const au=sel==='au'||sel==='img';imgbox.style.display=sel==='img'?'block':'none';vidbox.style.display=sel==='vid'?'block':'none';prog.style.display='none';f.accept=sel==='img'?'image/*':'video/*';u.style.display=(sel==='img'||sel==='vid')?'none':'block';u.placeholder=sel==='img'?'':sel==='uni'?'粘贴B站/X/Instagram/Facebook/TikTok等公开视频链接…':au?'粘贴抖音/快手/油管链接提取音乐，或在下面选视频文件…':'粘贴分享链接…';f.style.display=au?'block':'none';b.textContent=sel==='img'?'去水印':sel==='vid'?'开始处理':au?'提取声音':'解析下载';r.innerHTML=''});
+let sel='dy';document.querySelectorAll('.tabs span').forEach(e=>e.onclick=()=>{var tc=document.getElementById('ttcard');if(tc)tc.style.display='none';document.querySelectorAll('.tabs span').forEach(x=>x.classList.remove('on'));e.classList.add('on');sel=e.dataset.k;const au=sel==='au'||sel==='img';imgbox.style.display=sel==='img'?'block':'none';vidbox.style.display=sel==='vid'?'block':'none';prog.style.display='none';f.accept=sel==='img'?'image/*':'video/*';u.style.display=(sel==='img'||sel==='vid')?'none':'block';u.placeholder=sel==='img'?'':sel==='uni'?'粘贴B站/X/Instagram/Facebook/TikTok等公开视频链接…':au?'粘贴抖音/快手/油管链接提取音乐，或在下面选视频文件…':'粘贴分享链接…';f.style.display=au?'block':'none';b.textContent=sel==='img'?'去水印':sel==='vid'?'开始处理':au?'提取声音':'解析下载';r.innerHTML=''});
 const esc=t=>String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmtMB=n=>n?('约'+(n/1048576>=1024?(n/1073741824).toFixed(2)+'GB':Math.round(n/1048576)+'MB')):'大小未知';
 const qbtns=(j,kind,v)=>(j.qualities&&j.qualities.length?j.qualities.map(q=>'<button class="dl" data-kind="'+kind+'" data-format="'+esc(q.format_id)+'" data-combined="'+(q.combined?1:0)+'" data-url="'+esc(v)+'">下载'+esc(q.label)+(q.width?'（'+q.width+'x'+q.height+'）':'')+' · '+fmtMB(q.size)+'</button>').join(''):'<button class="dl" data-kind="'+kind+'" data-format="" data-combined="1" data-url="'+esc(v)+'">下载视频</button>');
@@ -111,12 +114,16 @@ function wmAnimate(){
   wmAnim=requestAnimationFrame(step);
 }
 ['wmmode','wmspeed','wmtext','wmpos'].forEach(id=>{document.getElementById(id).addEventListener('input',wmAnimate);document.getElementById(id).addEventListener('change',wmAnimate)});
-vf.onchange=()=>{if(vf.files[0]){wmprev.src=URL.createObjectURL(vf.files[0]);wmprev.onloadedmetadata=wmPreview;setTimeout(wmPreview,300)}};
+vfbtn.onclick=()=>{vf.click()};
+b2.onclick=()=>{doVideo()};
+function vfPicked(){const file=vf.files&&vf.files[0];if(!file){vinfo.textContent='还没选视频，点上面蓝色按钮选择';return}const mb=(file.size/1048576).toFixed(1);vinfo.textContent='✅ 已选：'+file.name+'（'+mb+'MB）点「开始处理」上传';vfbtn.textContent='📁 换一个视频（已选 '+mb+'MB）';try{wmprev.src=URL.createObjectURL(file);wmprev.onloadedmetadata=wmPreview;setTimeout(wmPreview,300)}catch(e){}}
+vf.addEventListener('change',vfPicked);vf.addEventListener('input',vfPicked);
+if(/MicroMessenger/i.test(navigator.userAgent))vinfo.textContent='⚠️ 微信里可能选不了视频，点右上角用浏览器打开再试';
 orient.onchange=()=>{const v=orient.value==='vertical';wmprev.style.aspectRatio=v?'9/16':'';wmprev.style.objectFit=v?'contain':'';wmprev.style.maxHeight=v?'70vh':'';wmprev.style.margin=v?'0 auto':'';wmprev.style.width=v?'auto':'100%';setTimeout(wmPreview,50)};
 async function doVideo(){
-  if(!vf.files[0]){r.innerHTML='<p>先选择一个视频文件</p>';return}
-  if(vf.files[0].size>200*1048576){r.innerHTML='<p>视频太大了，最大200MB</p>';return}
-  b.disabled=true;r.innerHTML='';
+  if(!vf.files[0]){vinfo.textContent='⚠️ 先点蓝色按钮选择一个视频文件';vfbtn.scrollIntoView({behavior:'smooth',block:'center'});return}
+  if(vf.files[0].size>200*1048576){vinfo.textContent='⚠️ 视频太大了，最大200MB';return}
+  b.disabled=true;b2.disabled=true;r.innerHTML='';prog.scrollIntoView({behavior:'smooth',block:'center'});
   try{
     const fd=new FormData();
     fd.append('video',vf.files[0]);fd.append('crf',crf.value);fd.append('orient',orient.value);
@@ -125,13 +132,22 @@ async function doVideo(){
     fd.append('wmalpha',String(wmalpha.value/100));fd.append('wmmode',wmmode.value);fd.append('wmspeed',wmspeed.value);fd.append('subtext',subtext.value.trim());
     if(srtf.files[0])fd.append('srt',srtf.files[0]);
     showProg('正在上传…',1);
-    const j=await new Promise((ok,no)=>{
-      const x=new XMLHttpRequest();x.open('POST','/video/process');x.timeout=600000;
-      x.upload.onprogress=e=>{if(e.lengthComputable)showProg('正在上传 '+Math.round(e.loaded/e.total*100)+'%',Math.round(e.loaded/e.total*50))};
-      x.onload=()=>{try{const o=JSON.parse(x.responseText);if(x.status===200)ok(o);else no(new Error(o.error||'上传失败'))}catch{no(new Error('上传失败 '+x.status))}};
-      x.onerror=()=>no(new Error('网络失败，换个网络再试'));x.ontimeout=()=>no(new Error('上传超时，视频可能太大'));
-      x.send(fd);
-    });
+    let j;
+    try{
+      j=await new Promise((ok,no)=>{
+        const x=new XMLHttpRequest();x.open('POST','/video/process');x.timeout=600000;
+        x.upload.onprogress=e=>{if(e.lengthComputable)showProg('正在上传 '+Math.round(e.loaded/e.total*100)+'%',Math.round(e.loaded/e.total*50))};
+        x.onload=()=>{try{const o=JSON.parse(x.responseText);if(x.status===200)ok(o);else no(new Error(o.error||'上传失败'))}catch(e){no(new Error('上传失败 '+x.status))}};
+        x.onerror=()=>no(new Error('NETWORK'));x.ontimeout=()=>no(new Error('上传超时，视频可能太大'));
+        x.send(fd);
+      });
+    }catch(e1){
+      if(e1.message!=='NETWORK')throw e1;
+      showProg('上传网络波动，自动重试中…',5);
+      const resp=await fetch('/video/process',{method:'POST',body:fd});
+      j=await resp.json().catch(()=>({}));
+      if(!resp.ok)throw new Error(j.error||'上传失败，换个网络或用浏览器打开再试');
+    }
     showProg('上传好了，正在处理…',50);
     const t0=Date.now();
     while(true){
@@ -148,8 +164,8 @@ async function doVideo(){
       }
       if(st.status==='error')throw new Error(st.error||'处理失败');
     }
-  }catch(e){showProg('失败：'+e.message+'。改一下设置再点开始处理',0)}
-  finally{b.disabled=false}
+  }catch(e){showProg('失败：'+e.message+'。再点开始处理重试',0);vinfo.textContent='❌ '+e.message;prog.scrollIntoView({behavior:'smooth',block:'center'})}
+  finally{b.disabled=false;b2.disabled=false}
 }
 f.onchange=()=>{if(sel==='img'&&f.files[0]){prev.src=URL.createObjectURL(f.files[0]);window._rect=null;selbox.style.display='none'}};
 const selbox=document.getElementById('sel');let drag=null;
@@ -157,5 +173,5 @@ wrap.addEventListener('pointerdown',e=>{if(sel!=='img')return;const rct=wrap.get
 wrap.addEventListener('pointermove',e=>{if(!drag)return;const rct=wrap.getBoundingClientRect();const cx=(e.clientX-rct.left)/rct.width,cy=(e.clientY-rct.top)/rct.height;const x=Math.min(drag.x,cx),y=Math.min(drag.y,cy),w=Math.abs(cx-drag.x),h=Math.abs(cy-drag.y);window._rect={x:x.toFixed(4),y:y.toFixed(4),w:w.toFixed(4),h:h.toFixed(4)};selbox.style.display='block';selbox.style.left=x*100+'%';selbox.style.top=y*100+'%';selbox.style.width=w*100+'%';selbox.style.height=h*100+'%'});
 wrap.addEventListener('pointerup',()=>drag=null);
 
-(function(){try{var k='ttcard_closed_date';var today=new Date().toLocaleDateString('en-CA');if(localStorage.getItem(k)===today)return;setTimeout(function(){var c=document.getElementById('ttcard');if(c)c.style.display='block'},2000);document.getElementById('ttclose').onclick=function(){document.getElementById('ttcard').style.display='none';try{localStorage.setItem(k,today)}catch(e){}}}catch(e){}})();
+(function(){try{var k='ttcard_closed_date';var today=new Date().toLocaleDateString('en-CA');if(localStorage.getItem(k)===today)return;setTimeout(function(){var c=document.getElementById('ttcard');if(c&&sel!=='vid'){c.style.display='block';setTimeout(function(){c.style.display='none'},12000)}},2000);document.getElementById('ttclose').onclick=function(){document.getElementById('ttcard').style.display='none';try{localStorage.setItem(k,today)}catch(e){}}}catch(e){}})();
 </script></main></body></html>`;
