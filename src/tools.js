@@ -16,6 +16,8 @@ p{color:#999;font-size:13px}button.dl{display:block;width:100%;text-align:center
 <label>水印字号 <span id="wmsizeval">36</span><input type="range" id="wmsize" min="16" max="120" value="36"></label>
 <label>水印颜色 <input type="color" id="wmcolor" value="#ffffff"></label>
 <label>水印透明度 <span id="wmalphaval">85%</span><input type="range" id="wmalpha" min="10" max="100" value="85"></label>
+<label>动态效果<select id="wmmode"><option value="static" selected>静止</option><option value="move">移动飘动</option><option value="fade">淡入淡出</option><option value="scroll">滚动（右→左）</option></select></label>
+<label>动态速度 <span id="wmspeedval">3</span><input type="range" id="wmspeed" min="1" max="10" value="3"></label>
 <label>字幕文字（全程显示，不填就不加）<textarea id="subtext" maxlength="500" placeholder="输入字幕文字…"></textarea></label>
 <label>或上传字幕文件 .srt（优先于上面文字）<input type="file" id="srtf" accept=".srt,text/plain"></label>
 </div><button id="b">解析下载</button>
@@ -81,7 +83,32 @@ function wmPreview(){
   else if(pos==='tl'){wmspan.style.left='10px';wmspan.style.top='10px'}
   else{wmspan.style.left='50%';wmspan.style.top='50%';wmspan.style.transform='translate(-50%,-50%)'}
 }
-['wmtext','wmpos','wmsize','wmcolor','wmalpha'].forEach(id=>{document.getElementById(id).addEventListener('input',wmPreview);document.getElementById(id).addEventListener('change',wmPreview)});
+['wmtext','wmpos','wmsize','wmcolor','wmalpha','wmmode','wmspeed'].forEach(id=>{document.getElementById(id).addEventListener('input',wmPreview);document.getElementById(id).addEventListener('change',wmPreview)});
+
+let wmAnim=null;
+function wmAnimate(){
+  if(wmAnim)cancelAnimationFrame(wmAnim);
+  const mode=wmmode.value;wmspeedval.textContent=wmspeed.value;
+  if(mode==='static'||!wmtext.value.trim()){wmPreview();return}
+  const t0=performance.now();
+  const step=now=>{
+    wmPreview();
+    const t=(now-t0)/1000,sp=+wmspeed.value,W=wmwrap.clientWidth,H=wmwrap.clientHeight,sw=wmspan.offsetWidth;
+    if(mode==='move'){
+      const range=Math.max(1,W-sw),xx=Math.abs(((t*30*sp*0.5)%(2*range))-range);
+      wmspan.style.left=xx+'px';wmspan.style.right='auto';
+      wmspan.style.transform='translateY('+(Math.sin(t*0.6*sp)*8)+'px)';
+    }else if(mode==='scroll'){
+      const xx=W-((t*40*sp*0.5)%(W+sw));
+      wmspan.style.left=xx+'px';wmspan.style.right='auto';
+    }else if(mode==='fade'){
+      wmspan.style.opacity=(wmalpha.value/100)*(0.15+0.85*Math.abs(Math.sin(t*0.4*sp)));
+    }
+    wmAnim=requestAnimationFrame(step);
+  };
+  wmAnim=requestAnimationFrame(step);
+}
+['wmmode','wmspeed','wmtext','wmpos'].forEach(id=>{document.getElementById(id).addEventListener('input',wmAnimate);document.getElementById(id).addEventListener('change',wmAnimate)});
 vf.onchange=()=>{if(vf.files[0]){wmprev.src=URL.createObjectURL(vf.files[0]);wmprev.onloadedmetadata=wmPreview;setTimeout(wmPreview,300)}};
 async function doVideo(){
   if(!vf.files[0]){r.innerHTML='<p>先选择一个视频文件</p>';return}
@@ -92,7 +119,7 @@ async function doVideo(){
     fd.append('video',vf.files[0]);fd.append('crf',crf.value);
     fd.append('wm',wmtext.value.trim());fd.append('pos',wmpos.value);
     fd.append('wmsize',wmsize.value);fd.append('wmcolor',wmcolor.value);
-    fd.append('wmalpha',String(wmalpha.value/100));fd.append('subtext',subtext.value.trim());
+    fd.append('wmalpha',String(wmalpha.value/100));fd.append('wmmode',wmmode.value);fd.append('wmspeed',wmspeed.value);fd.append('subtext',subtext.value.trim());
     if(srtf.files[0])fd.append('srt',srtf.files[0]);
     showProg('正在上传…',1);
     const j=await new Promise((ok,no)=>{

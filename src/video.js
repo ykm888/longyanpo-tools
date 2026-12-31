@@ -99,6 +99,8 @@ export async function processVideo(req, res) {
   const wmSize = Math.max(16, Math.min(120, +field('wmsize') || 36));
   const color = /^[0-9a-fA-F]{6}$/.test(field('wmcolor').replace('#', '')) ? field('wmcolor').replace('#', '') : 'ffffff';
   const alpha = Math.max(0.1, Math.min(1, parseFloat(field('wmalpha')) || 0.85));
+  const wmMode = ['static', 'move', 'fade', 'scroll'].includes(field('wmmode')) ? field('wmmode') : 'static';
+  const wmSpeed = Math.max(1, Math.min(10, +field('wmspeed') || 3));
   const subText = field('subtext').slice(0, 500);
   const srt = parts.srt && parts.srt.data.length ? parts.srt.data : null;
   if (srt && srt.length > MAX_SRT) return json(res, 413, { error: '字幕文件太大了，最大2MB' });
@@ -106,7 +108,7 @@ export async function processVideo(req, res) {
   const id = randomUUID();
   const job = { id, status: 'running', percent: 0, message: '正在处理…', created: Date.now(), file: null, dir: null, error: null, size: 0 };
   jobs.set(id, job);
-  runJob(job, { video: video.data, crf, wm, pos, wmSize, color, alpha, subText, srt }).catch(e => {
+  runJob(job, { video: video.data, crf, wm, pos, wmSize, color, alpha, wmMode, wmSpeed, subText, srt }).catch(e => {
     job.status = 'error'; job.error = e.message || '处理失败'; job.message = job.error;
   });
   return json(res, 200, { job: id });
@@ -138,12 +140,25 @@ async function runJob(job, opt) {
   if (opt.wm) {
     const wmFile = join(dir, 'wm.txt');
     await writeFile(wmFile, opt.wm, 'utf8');
-    const [x, y] = POS[opt.pos];
+    let [x, y] = POS[opt.pos];
+    let alphaExpr = '';
+    const sp = opt.wmSpeed || 3;
+    if (opt.wmMode === 'move') {
+      // 左右移动 + 上下飘动
+      x = 'abs(mod(t*' + (30 * sp) + ',2*max(1,w-text_w))-(w-text_w))';
+      y = '(' + y + ')+sin(t*' + (0.6 * sp).toFixed(2) + ')*12';
+    } else if (opt.wmMode === 'scroll') {
+      // 从右向左滚动（跑马灯）
+      x = 'w-mod(t*' + (40 * sp) + ',w+text_w)';
+    } else if (opt.wmMode === 'fade') {
+      // 淡入淡出：透明度随时间变化
+      alphaExpr = ":alpha='" + opt.alpha + "*(0.15+0.85*abs(sin(t*" + (0.4 * sp).toFixed(2) + ")))'";
+    }
     filters.push(
       'drawtext=' + (FONT ? 'fontfile=' + FONT + ':' : '') +
       'textfile=' + wmFile + ':fontsize=' + opt.wmSize +
-      ':fontcolor=0x' + opt.color + '@' + opt.alpha +
-      ':x=' + x + ':y=' + y +
+      ':fontcolor=0x' + opt.color + '@' + opt.alpha + alphaExpr +
+      ":x='" + x + "':y='" + y + "'" +
       ':box=1:boxcolor=black@0.35:boxborderw=8'
     );
   }
