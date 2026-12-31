@@ -68,7 +68,7 @@ export async function extractAudioFromLink(input, res) {
         p.on('error', reject); p.on('close', c => c === 0 ? resolve() : reject(new Error(err.slice(-200))));
       });
     } else {
-      const ks = /kuaishou|gifshow/.test(input || '');
+      const ks = /kuaishou|gifshow|kwaiying|kwai\.com|chenzhongtech/.test(input || '');
       const j = ks ? await parseKuaishou(input) : await parseDouyin(input);
       const referer = ks ? 'https://www.kuaishou.com/' : 'https://www.douyin.com/';
       const vid = join(dir, 'in.mp4');
