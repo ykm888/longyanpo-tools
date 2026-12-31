@@ -7,7 +7,7 @@ import { extractAudio, extractAudioFromLink } from './audio.js';
 import { delogoImage } from './image.js';
 import { parseUniversal, streamUniversal, uniUrl, getUniInfo } from './universal.js';
 import { startJob, jobStatus, serveJobFile } from './jobs.js';
-import { processVideo, videoJobStatus, serveVideoFile } from './video.js';
+import { processVideo, videoJobStatus, serveVideoFile, uploadInit, uploadChunk, uploadFinish } from './video.js';
 const PORT = process.env.PORT || 10000;
 const send=(res,c,b,t='text/html; charset=utf-8')=>{res.writeHead(c,{'Content-Type':t,'Cache-Control':'no-store'});res.end(b)};
 const json=(res,c,o)=>send(res,c,JSON.stringify(o),'application/json; charset=utf-8');
@@ -55,6 +55,9 @@ http.createServer(async(req,res)=>{
     if(url.pathname==='/audio/extract'&&req.method==='POST')return extractAudio(req,res);
     if(url.pathname==='/image/delogo'&&req.method==='POST')return delogoImage(req,res,url.searchParams);
     if(url.pathname==='/video/process'&&req.method==='POST')return processVideo(req,res);
+    if(url.pathname==='/video/upload/init'&&req.method==='POST')return uploadInit(req,res);
+    if(url.pathname==='/video/upload/chunk'&&req.method==='POST')return uploadChunk(req,res,url.searchParams);
+    if(url.pathname==='/video/upload/finish'&&req.method==='POST')return uploadFinish(req,res,url.searchParams);
     if(url.pathname==='/video/job'){const st=videoJobStatus(url.searchParams.get('id')||'');return st?json(res,200,st):json(res,404,{error:'任务不存在或已过期，重新处理'});}
     if(url.pathname==='/video/file')return serveVideoFile(url.searchParams.get('id')||'',res,req,url.searchParams.get('inline')==='1');
     if(url.pathname==='/audio/link')return extractAudioFromLink(url.searchParams.get('url')||'',res);

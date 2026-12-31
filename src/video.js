@@ -2,7 +2,8 @@
 // 不做随机缩放/变速/噪点等躲查重处理。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { createReadStream, existsSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -116,10 +117,10 @@ export async function processVideo(req, res) {
 }
 
 async function runJob(job, opt) {
-  const dir = await mkdtemp(join(tmpdir(), 'vid-'));
+  const dir = opt.dir || await mkdtemp(join(tmpdir(), 'vid-'));
   job.dir = dir;
-  const input = join(dir, 'in.video'), out = join(dir, 'out.mp4');
-  await writeFile(input, opt.video);
+  const input = opt.inputPath || join(dir, 'in.video'), out = join(dir, 'out.mp4');
+  if (!opt.inputPath) await writeFile(input, opt.video);
   const duration = await probeDuration(input);
   if (!duration) throw new Error('这个文件读不出视频，换个MP4/MOV试试');
   if (duration > MAX_SECONDS) throw new Error('视频太长了，最多15分钟');
@@ -244,4 +245,74 @@ export async function serveVideoFile(id, res, req, inline) {
     }
   } catch {}
   try { res.end(); } catch {}
+}
+
+// ---- 分片上传（手机浏览器整包FormData容易失败，改512KB一片+重试）----
+const uploads = new Map();
+const CHUNK = 512 * 1024;
+function cleanOpt(o) {
+  return {
+    crf: [18,23,28,32].includes(+o.crf) ? +o.crf : 23,
+    wm: String(o.wm||'').slice(0,60),
+    pos: POS[o.pos] ? o.pos : 'br',
+    wmSize: Math.max(16, Math.min(120, +o.wmsize || 36)),
+    color: /^[0-9a-fA-F]{6}$/.test(String(o.wmcolor||'').replace('#','')) ? String(o.wmcolor).replace('#','') : 'ffffff',
+    alpha: Math.max(0.1, Math.min(1, parseFloat(o.wmalpha) || 0.85)),
+    wmMode: ['static','move','fade','scroll'].includes(o.wmmode) ? o.wmmode : 'static',
+    wmSpeed: Math.max(1, Math.min(10, +o.wmspeed || 3)),
+    orient: o.orient === 'vertical' ? 'vertical' : 'original',
+    subText: String(o.subtext||'').slice(0,500),
+    srt: o.srtText ? Buffer.from(String(o.srtText).slice(0, MAX_SRT), 'utf8') : null,
+  };
+}
+async function readBody(req, limit) {
+  const chunks=[]; let size=0;
+  for await (const ch of req) { size+=ch.length; if (size>limit) throw new Error('TOO_BIG'); chunks.push(ch); }
+  return Buffer.concat(chunks);
+}
+export async function uploadInit(req, res) {
+  let o; try { o = JSON.parse((await readBody(req, 3*1024*1024)).toString('utf8')); }
+  catch { return json(res,400,{error:'上传参数读不了，刷新页面再试'}); }
+  const size = +o.size || 0;
+  if (!size) return json(res,400,{error:'没选到视频文件，重新点蓝色按钮选一次'});
+  if (size > MAX_VIDEO) return json(res,413,{error:'视频太大了，最大200MB，你这个'+Math.round(size/1048576)+'MB'});
+  const running=[...jobs.values()].filter(j=>j.status==='running').length;
+  if (running>=2) return json(res,429,{error:'正在处理的视频太多了，等一会再试'});
+  const id=randomUUID();
+  const dir=await mkdtemp(join(tmpdir(),'vidup-'));
+  uploads.set(id,{id,dir,size,total:Math.ceil(size/CHUNK),got:new Set(),opt:cleanOpt(o),created:Date.now()});
+  console.log('[video-upload] init',id.slice(0,8),size,'bytes ua=',String(req.headers['user-agent']||'').slice(0,120));
+  setTimeout(()=>{const u=uploads.get(id);if(u){uploads.delete(id);rm(u.dir,{recursive:true,force:true}).catch(()=>{})}},30*60*1000).unref?.();
+  return json(res,200,{upload:id,chunkSize:CHUNK,chunks:Math.ceil(size/CHUNK)});
+}
+export async function uploadChunk(req,res,params){
+  const u=uploads.get(params.get('id')||'');
+  if(!u) return json(res,404,{error:'上传任务过期了，重新点开始处理'});
+  const i=+params.get('i');
+  if(!(i>=0&&i<u.total)) return json(res,400,{error:'分片编号不对'});
+  let buf; try{ buf=await readBody(req,CHUNK+65536); }
+  catch(e){ console.error('[video-upload] chunk fail',u.id.slice(0,8),i,e.message); return json(res,400,{error:'第'+(i+1)+'片接收中断，网络不稳'}); }
+  const expect=Math.min(CHUNK,u.size-i*CHUNK);
+  if(buf.length!==expect){ console.error('[video-upload] chunk size',u.id.slice(0,8),i,buf.length,expect); return json(res,400,{error:'第'+(i+1)+'片大小不对（收到'+buf.length+'字节，应'+expect+'），自动重试'}); }
+  await writeFile(join(u.dir,'part-'+i),buf);
+  u.got.add(i);
+  return json(res,200,{ok:true,got:u.got.size,total:u.total});
+}
+export async function uploadFinish(req,res,params){
+  const u=uploads.get(params.get('id')||'');
+  if(!u) return json(res,404,{error:'上传任务过期了，重新点开始处理'});
+  if(u.got.size!==u.total) return json(res,400,{error:'还差'+(u.total-u.got.size)+'片没传完，重新点开始处理'});
+  uploads.delete(u.id);
+  const input=join(u.dir,'in.video');
+  const ws=createWriteStream(input); ws.setMaxListeners(0);
+  for(let i=0;i<u.total;i++) await pipeline(createReadStream(join(u.dir,'part-'+i)),ws,{end:false});
+  ws.end(); await new Promise(r=>ws.on('finish',r));
+  const got=fs.statSync(input).size;
+  console.log('[video-upload] finish',u.id.slice(0,8),'assembled',got,'expect',u.size);
+  if(got!==u.size){ rm(u.dir,{recursive:true,force:true}).catch(()=>{}); return json(res,400,{error:'视频拼装大小不对，重新上传'}); }
+  const id=randomUUID();
+  const job={id,status:'running',percent:0,message:'正在处理…',created:Date.now(),file:null,dir:u.dir,error:null,size:0};
+  jobs.set(id,job);
+  runJob(job,{...u.opt,inputPath:input,dir:u.dir}).catch(e=>{job.status='error';job.error=e.message||'处理失败';job.message=job.error;console.error('[video-job]',id.slice(0,8),job.error)});
+  return json(res,200,{job:id});
 }

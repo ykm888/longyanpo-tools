@@ -121,34 +121,46 @@ vf.addEventListener('change',vfPicked);vf.addEventListener('input',vfPicked);
 if(/MicroMessenger/i.test(navigator.userAgent))vinfo.textContent='⚠️ 微信里可能选不了视频，点右上角用浏览器打开再试';
 orient.onchange=()=>{const v=orient.value==='vertical';wmprev.style.aspectRatio=v?'9/16':'';wmprev.style.objectFit=v?'contain':'';wmprev.style.maxHeight=v?'70vh':'';wmprev.style.margin=v?'0 auto':'';wmprev.style.width=v?'auto':'100%';setTimeout(wmPreview,50)};
 async function doVideo(){
-  if(!vf.files[0]){vinfo.textContent='⚠️ 先点蓝色按钮选择一个视频文件';vfbtn.scrollIntoView({behavior:'smooth',block:'center'});return}
-  if(vf.files[0].size>200*1048576){vinfo.textContent='⚠️ 视频太大了，最大200MB';return}
+  const file=vf.files[0];
+  if(!file){vinfo.textContent='⚠️ 先点蓝色按钮选择一个视频文件';vfbtn.scrollIntoView({behavior:'smooth',block:'center'});return}
+  if(file.size>200*1048576){vinfo.textContent='⚠️ 视频太大了，最大200MB，你这个'+Math.round(file.size/1048576)+'MB';return}
   b.disabled=true;b2.disabled=true;r.innerHTML='';prog.scrollIntoView({behavior:'smooth',block:'center'});
   try{
-    const fd=new FormData();
-    fd.append('video',vf.files[0]);fd.append('crf',crf.value);fd.append('orient',orient.value);
-    fd.append('wm',wmtext.value.trim());fd.append('pos',wmpos.value);
-    fd.append('wmsize',wmsize.value);fd.append('wmcolor',wmcolor.value);
-    fd.append('wmalpha',String(wmalpha.value/100));fd.append('wmmode',wmmode.value);fd.append('wmspeed',wmspeed.value);fd.append('subtext',subtext.value.trim());
-    if(srtf.files[0])fd.append('srt',srtf.files[0]);
-    showProg('正在上传…',1);
-    let j;
+    let srtText='';
+    if(srtf.files[0]){srtText=await new Promise((ok,no)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result||''));fr.onerror=()=>no(new Error('字幕文件读不了'));fr.readAsText(srtf.files[0])})}
+    showProg('正在准备上传…',1);
+    let init;
     try{
-      j=await new Promise((ok,no)=>{
-        const x=new XMLHttpRequest();x.open('POST','/video/process');x.timeout=600000;
-        x.upload.onprogress=e=>{if(e.lengthComputable)showProg('正在上传 '+Math.round(e.loaded/e.total*100)+'%',Math.round(e.loaded/e.total*50))};
-        x.onload=()=>{try{const o=JSON.parse(x.responseText);if(x.status===200)ok(o);else no(new Error(o.error||'上传失败'))}catch(e){no(new Error('上传失败 '+x.status))}};
-        x.onerror=()=>no(new Error('NETWORK'));x.ontimeout=()=>no(new Error('上传超时，视频可能太大'));
-        x.send(fd);
-      });
-    }catch(e1){
-      if(e1.message!=='NETWORK')throw e1;
-      showProg('上传网络波动，自动重试中…',5);
-      const resp=await fetch('/video/process',{method:'POST',body:fd});
-      j=await resp.json().catch(()=>({}));
-      if(!resp.ok)throw new Error(j.error||'上传失败，换个网络或用浏览器打开再试');
+      const resp=await fetch('/video/upload/init',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({size:file.size,name:file.name,crf:crf.value,orient:orient.value,wm:wmtext.value.trim(),pos:wmpos.value,wmsize:wmsize.value,wmcolor:wmcolor.value,wmalpha:String(wmalpha.value/100),wmmode:wmmode.value,wmspeed:wmspeed.value,subtext:subtext.value.trim(),srtText:srtText})});
+      init=await resp.json().catch(()=>({}));
+      if(!resp.ok)throw new Error(init.error||('准备上传失败 HTTP '+resp.status));
+    }catch(e){throw new Error('连不上服务器：'+e.message+'（检查网络，或换浏览器打开）')}
+    const CS=init.chunkSize||524288,total=init.chunks||Math.ceil(file.size/CS);
+    for(let i=0;i<total;i++){
+      const blob=file.slice(i*CS,Math.min(file.size,(i+1)*CS));
+      let lastErr='';
+      for(let attempt=1;attempt<=3;attempt++){
+        try{
+          await new Promise((ok,no)=>{
+            const x=new XMLHttpRequest();
+            x.open('POST','/video/upload/chunk?id='+encodeURIComponent(init.upload)+'&i='+i);
+            x.setRequestHeader('Content-Type','application/octet-stream');
+            x.timeout=60000;
+            x.onload=()=>{let o={};try{o=JSON.parse(x.responseText)}catch(e){} if(x.status===200)ok();else no(new Error(o.error||('HTTP '+x.status)))};
+            x.onerror=()=>no(new Error('网络断开'));
+            x.ontimeout=()=>no(new Error('超时60秒'));
+            x.send(blob);
+          });
+          lastErr='';break;
+        }catch(e){lastErr=e.message;if(attempt<3){showProg('第'+(i+1)+'/'+total+'片失败（'+lastErr+'），重试'+attempt+'/3…',Math.round(i/total*50));await new Promise(r2=>setTimeout(r2,1500*attempt))}}
+      }
+      if(lastErr)throw new Error('第'+(i+1)+'/'+total+'片上传失败：'+lastErr+'。换个网络（WiFi/流量切换）再点开始处理');
+      showProg('正在上传 '+Math.round((i+1)/total*100)+'%（'+(i+1)+'/'+total+'片）',Math.round((i+1)/total*50));
     }
     showProg('上传好了，正在处理…',50);
+    const fr=await fetch('/video/upload/finish?id='+encodeURIComponent(init.upload),{method:'POST'});
+    const j=await fr.json().catch(()=>({}));
+    if(!fr.ok)throw new Error(j.error||('开始处理失败 HTTP '+fr.status));
     const t0=Date.now();
     while(true){
       await new Promise(r2=>setTimeout(r2,1000));
@@ -164,7 +176,7 @@ async function doVideo(){
       }
       if(st.status==='error')throw new Error(st.error||'处理失败');
     }
-  }catch(e){showProg('失败：'+e.message+'。再点开始处理重试',0);vinfo.textContent='❌ '+e.message;prog.scrollIntoView({behavior:'smooth',block:'center'})}
+  }catch(e){showProg('失败：'+e.message,0);vinfo.textContent='❌ '+e.message;prog.scrollIntoView({behavior:'smooth',block:'center'})}
   finally{b.disabled=false;b2.disabled=false}
 }
 f.onchange=()=>{if(sel==='img'&&f.files[0]){prev.src=URL.createObjectURL(f.files[0]);window._rect=null;selbox.style.display='none'}};
